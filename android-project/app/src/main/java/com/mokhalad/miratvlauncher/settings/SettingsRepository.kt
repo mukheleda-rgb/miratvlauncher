@@ -37,7 +37,7 @@ class SettingsRepository(private val context: Context) {
             if (raw.isNullOrBlank()) {
                 MiraSettings()
             } else {
-                runCatching { json.decodeFromString<MiraSettings>(raw) }
+                runCatching { json.decodeFromString<MiraSettings>(raw).sanitized() }
                     .getOrElse { MiraSettings() }
             }
         }
@@ -45,9 +45,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun update(transform: (MiraSettings) -> MiraSettings) {
         context.miraDataStore.edit { prefs ->
             val current = prefs[settingsKey]?.let {
-                runCatching { json.decodeFromString<MiraSettings>(it) }.getOrNull()
+                runCatching { json.decodeFromString<MiraSettings>(it).sanitized() }.getOrNull()
             } ?: MiraSettings()
-            val updated = transform(current)
+            val updated = transform(current).sanitized()
             prefs[settingsKey] = json.encodeToString(updated)
         }
     }
@@ -62,7 +62,8 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun importFromJson(rawJson: String): Result<MiraSettings> {
         return runCatching {
-            val parsed = json.decodeFromString<MiraSettings>(rawJson)
+            require(rawJson.length <= 512 * 1024) { "Backup too large" }
+            val parsed = json.decodeFromString<MiraSettings>(rawJson).sanitized()
             context.miraDataStore.edit { prefs ->
                 prefs[settingsKey] = json.encodeToString(parsed)
             }

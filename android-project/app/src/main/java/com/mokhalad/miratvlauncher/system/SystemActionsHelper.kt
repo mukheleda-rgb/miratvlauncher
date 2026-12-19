@@ -6,7 +6,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.provider.Settings
 
-class SystemActionsHelper(private val context: Context) {
+class SystemActionsHelper(private val context: Context, private val afterActivityLaunch: () -> Unit = {}) {
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
@@ -19,31 +19,31 @@ class SystemActionsHelper(private val context: Context) {
 
     fun setMediaVolume(level: Int) {
         val clamped = level.coerceIn(0, getMaxMediaVolume())
-        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, clamped, AudioManager.FLAG_SHOW_UI)
+        runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, clamped, AudioManager.FLAG_SHOW_UI) }
     }
 
     fun adjustVolumeUp() {
-        audioManager.adjustStreamVolume(
+        runCatching { audioManager.adjustStreamVolume(
             AudioManager.STREAM_MUSIC,
             AudioManager.ADJUST_RAISE,
             AudioManager.FLAG_SHOW_UI
-        )
+        ) }
     }
 
     fun adjustVolumeDown() {
-        audioManager.adjustStreamVolume(
+        runCatching { audioManager.adjustStreamVolume(
             AudioManager.STREAM_MUSIC,
             AudioManager.ADJUST_LOWER,
             AudioManager.FLAG_SHOW_UI
-        )
+        ) }
     }
 
     fun toggleMute() {
-        audioManager.adjustStreamVolume(
+        runCatching { audioManager.adjustStreamVolume(
             AudioManager.STREAM_MUSIC,
             AudioManager.ADJUST_TOGGLE_MUTE,
             AudioManager.FLAG_SHOW_UI
-        )
+        ) }
     }
 
     fun safeStart(intent: Intent): Boolean {
@@ -51,6 +51,7 @@ class SystemActionsHelper(private val context: Context) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (intent.resolveActivity(context.packageManager) != null) {
                 context.startActivity(intent)
+                afterActivityLaunch()
                 true
             } else {
                 false
@@ -109,6 +110,9 @@ class SystemActionsHelper(private val context: Context) {
         return candidates.any { safeStart(it) }
     }
 
+    fun openSleepSettings(): Boolean = safeStart(Intent("android.settings.BATTERY_SAVER_SETTINGS")) ||
+        openDisplaySettings()
+
     fun openSystemUpdateShortcut(): Boolean {
         val candidates = listOf(
             Intent("android.settings.SYSTEM_UPDATE_SETTINGS"),
@@ -144,7 +148,7 @@ class SystemActionsHelper(private val context: Context) {
             "com.mitv.tvhome"
         )
         for (pkg in knownLaunchers) {
-            val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
+            val launchIntent = context.packageManager.getLeanbackLaunchIntentForPackage(pkg) ?: context.packageManager.getLaunchIntentForPackage(pkg)
             if (launchIntent != null && safeStart(launchIntent)) {
                 return true
             }

@@ -1,23 +1,21 @@
-# جدول حالة خصائص MIRA TV Launcher
+# MIRA TV Launcher 1.2.0 — implementation status
 
-> **ملاحظة شفافة:** تم إنشاء مشروع Android Studio الكامل بملفات Kotlin وCompose for TV وGradle وGitHub Actions. نظراً لعدم توفر JDK/Android SDK في بيئة المتصفح الحالية، لم يتم تجميع ملف `.apk` داخل هذه البيئة؛ يمكن بناؤه مباشرة عبر GitHub Actions أو Android Studio.
+The code and CI workflow have been extended, but the physical Xiaomi TV is not accessible to the developer. CI results are authoritative for build status; do not claim a tested device installation before performing one.
 
-| الميزة | التصنيف | التفاصيل التقنية |
-|---|---|---|
-| بنية المشروع الكاملة (Kotlin + Compose TV + Gradle 8.9) | منفذة وتحتاج إلى اختبار على الجهاز | جاهزة في `android-project/` مع `libs.versions.toml` و`R8` |
-| الأوضاع الثلاثة (لانشر / لوحة عائمة / مدمج) | منفذة وتحتاج إلى اختبار على الجهاز | اختيار يدوي دون تعطيل Google TV |
-| الشاشة الرئيسية والتنقل بالريموت (D-pad / OK / Back) | منفذة وتحتاج إلى اختبار على الجهاز | `MiraLauncherRoot.kt` مع إبراز التركيز |
-| إدارة التطبيقات (Leanback + sideloaded + LRU Cache) | منفذة وتحتاج إلى اختبار على الجهاز | `AppRepository.kt` مع قائمة سياقية بالضغط المطول |
-| البحث العربي والإنجليزي + الترتيب + المفضلة + الإخفاء | منفذة وتحتاج إلى اختبار على الجهاز | دعم RTL وLTR كامل |
-| اللوحة الجانبية العائمة (`TYPE_ACCESSIBILITY_OVERLAY`) | منفذة وتحتاج إلى اختبار على الجهاز | `MiraAccessibilityService.kt` + `FloatingSidebarOverlay.kt` |
-| تخصيص أزرار الريموت الأربعة + Remote Key Tester | منفذة وتحتاج إلى اختبار على الجهاز | التقاط `KeyCode/ScanCode/Action/Repeat/DeviceId/Source` |
-| 12 ثيم MIRA + أوضاع Dark/Light/System | منفذة وتحتاج إلى اختبار على الجهاز | `MiraThemes.kt` + اختبار وحدة مكتوب |
-| حفظ واستيراد وتصدير الإعدادات JSON | منفذة وتحتاج إلى اختبار على الجهاز | `SettingsRepository.kt` باستخدام `DataStore` + `kotlinx.serialization` |
-| مركز معلومات الجهاز (`Build`, `RAM`, `StatFs`, `IPv4`, `Hz`) | منفذة وتحتاج إلى اختبار على الجهاز | بيانات حقيقية فقط من نظام Android |
-| التحكم بمستوى الصوت وكتمه عبر `AudioManager` | منفذة وتحتاج إلى اختبار على الجهاز | مزامنة فعلية مع النظام |
-| التحكم المباشر بسطوع/إضاءة خلفية/HDR/تباين الشاشة | مقيدة بالنظام | قيود Android 14 / Xiaomi بدون Root — متوفر كاختصار لإعدادات التلفاز الرسمية + تعتيم بصري اختياري موضّح |
-| معادل صوت عام (Global Equalizer) فوق تطبيقات البث | مقيدة بالنظام | Android يمنع التطبيقات العادية من تعديل صوت DRM — متوفر كاختصار لإعدادات Dolby والصوت |
-| التبديل المباشر لمنافذ HDMI دون صلاحية `TV_INPUT_HARDWARE` | مقيدة بالنظام | يحاول URI الرسمي أولاً ثم يفتح قائمة اختيار المصادر الأصلية عند المنع |
-| مسح Cache جميع التطبيقات الأخرى تلقائياً | مقيدة بالنظام | محظور على Android 14 — يوفر فتح صفحة معلومات التطبيق للمسح الآمن |
-| بناء ملف `app-debug.apk` داخل هذه البيئة | غير منفذة | البيئة لا تحتوي على JDK أو Android SDK؛ تم تضمين `.github/workflows/build-apk.yml` لبناء APK تلقائياً |
-| اختبارات الوحدة (`RemoteKeyMapperTest`, `SettingsAndThemeTest`) | منفذة وتحتاج إلى اختبار على الجهاز | تعمل تلقائياً ضمن GitHub Actions (`gradle testDebugUnitTest`) |
+| Feature | Status / limitation |
+|---|---|
+| Native Kotlin / Compose TV / SDK 35, target 34 | Code implemented; CI required |
+| Home / overlay only / combined | User chooses mode and system default; no launcher is disabled |
+| App discovery, pinning, order, four layouts, folders and reversible hiding | Implemented; TV focus testing pending |
+| Remote keys | Protected key pass-through, calibrated mappings, single/long/double, application picker, local/global diagnostics; device key availability pending |
+| Floating overlay | Reactive Compose state, tabs, Arabic layout, favorites and input lists, volume polling only while visible; DRM/focus testing pending |
+| Quick & home ordering/hiding | Implemented |
+| Themes, font importing, sizing, opacity, title styles | Implemented; TV file picker availability varies |
+| Shared, per-section, panoramic, rotating backgrounds | Implemented with SAF and image cropping, blur and palette extraction; visual verification pending |
+| JSON backup | Document picker and limit/validation; image/font permissions may require reselecting files after transfer |
+| HDMI | Discover with TV Input Framework; direct launch attempt then system chooser; firmware-dependent |
+| Brightness, Dolby, HDR, power timer | Opens corresponding system pages where available; no privileged controls |
+| Storage | Reads supported statistics; no automatic app-data/system deletion |
+| Weather | Not included (requires reliable provider/location permission); no fake data |
+| Input events and overlay over every app | Requires actual TV verification; firmware or protected content may limit this |
+| Production signing | Not configured; CI debug certificate for test builds |

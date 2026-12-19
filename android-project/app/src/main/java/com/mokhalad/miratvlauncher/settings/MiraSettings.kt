@@ -13,6 +13,9 @@ enum class OperationMode {
 }
 
 @Serializable
+enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING }
+
+@Serializable
 enum class AppLayoutStyle {
     CARDS, GRID, LIST, HORIZONTAL_ROWS
 }
@@ -115,6 +118,7 @@ data class MiraSettings(
     val overlayCornerRadiusDp: Float = 24f,
     val overlayBlurEnabled: Boolean = true,
     val softwareDimmerPercent: Float = 0f,
+    val overlayEnabled: Boolean = true,
     val quickSettingOrder: List<String> = listOf(
         "volume", "mute", "sound", "picture", "wifi", "bluetooth",
         "hdmi", "device", "favorites", "storage", "system_settings",
@@ -122,6 +126,9 @@ data class MiraSettings(
     ),
     val hiddenQuickSettings: Set<String> = emptySet(),
     val wallpaperUri: String? = null,
+    val wallpaperMode: WallpaperMode = WallpaperMode.SHARED,
+    val sectionWallpapers: Map<String, String> = emptyMap(),
+    val rotatingWallpapers: List<String> = emptyList(),
     val wallpaperDimAlpha: Float = 0.45f,
     val wallpaperBlurDp: Float = 0f,
     val extractPaletteFromWallpaper: Boolean = false,
@@ -154,4 +161,41 @@ data class MiraSettings(
             )
         )
     }
+}
+
+
+/** Validate imported settings before they reach layout, input, or service code. */
+fun MiraSettings.sanitized(): MiraSettings {
+    fun safe(value: Float, min: Float, max: Float, fallback: Float) =
+        if (value.isFinite()) value.coerceIn(min, max) else fallback
+    val defaults = MiraSettings()
+    val home = listOf("favorites", "recent", "inputs", "apps", "folders")
+    val quick = defaults.quickSettingOrder
+    return copy(
+        languageCode = if (languageCode.startsWith("ar")) "ar" else "en",
+        titleFontSizeSp = safe(titleFontSizeSp, 24f, 52f, 38f),
+        bodyFontScale = safe(bodyFontScale, .85f, 1.3f, 1f),
+        cardCornerRadiusDp = safe(cardCornerRadiusDp, 0f, 32f, 18f),
+        cardOpacity = safe(cardOpacity, .4f, 1f, .88f),
+        gridColumns = gridColumns.coerceIn(2, 7),
+        cardHeightDp = safe(cardHeightDp, 90f, 180f, 128f),
+        itemSpacingDp = safe(itemSpacingDp, 4f, 28f, 16f),
+        animationSpeedFactor = safe(animationSpeedFactor, .5f, 2f, 1f),
+        overlayWidthDp = safe(overlayWidthDp, 280f, 520f, 360f),
+        overlayAlpha = safe(overlayAlpha, .4f, 1f, .86f),
+        overlayBackdropDim = safe(overlayBackdropDim, 0f, .75f, .35f),
+        overlayCornerRadiusDp = safe(overlayCornerRadiusDp, 0f, 36f, 24f),
+        softwareDimmerPercent = safe(softwareDimmerPercent, 0f, .7f, 0f),
+        wallpaperDimAlpha = safe(wallpaperDimAlpha, 0f, .9f, .45f),
+        wallpaperBlurDp = safe(wallpaperBlurDp, 0f, 24f, 0f),
+        homeSectionOrder = (homeSectionOrder.filter { it in home } + home).distinct(),
+        hiddenHomeSections = hiddenHomeSections.intersect(home.toSet()),
+        quickSettingOrder = (quickSettingOrder.filter { it in quick } + quick).distinct(),
+        hiddenQuickSettings = hiddenQuickSettings.intersect(quick.toSet()),
+        favoritePackages = favoritePackages.distinct().take(500),
+        manualAppOrder = manualAppOrder.distinct().take(1000),
+        folders = folders.distinctBy { it.id }.take(20).map { it.copy(name = it.name.take(40), packageNames = it.packageNames.distinct().take(500)) },
+        remoteBindings = remoteBindings.distinctBy { it.buttonId to it.pressType }.take(12),
+        rotatingWallpapers = rotatingWallpapers.filter { it.startsWith("content:") }.distinct().take(20)
+    )
 }

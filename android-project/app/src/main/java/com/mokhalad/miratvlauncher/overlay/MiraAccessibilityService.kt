@@ -22,6 +22,7 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.mokhalad.miratvlauncher.MainActivity
+import com.mokhalad.miratvlauncher.ui.MiraFontTheme
 import com.mokhalad.miratvlauncher.apps.AppRepository
 import com.mokhalad.miratvlauncher.apps.InstalledTvApp
 import com.mokhalad.miratvlauncher.remote.RemoteKeyDiagnosticsBus
@@ -40,6 +41,8 @@ import com.mokhalad.miratvlauncher.system.TvInputSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -85,6 +88,7 @@ class MiraAccessibilityService : AccessibilityService() {
     private val _activeTab = MutableStateFlow(OverlayTab.QUICK)
     val activeTab: StateFlow<OverlayTab> = _activeTab.asStateFlow()
 
+    private var refreshJob: Job? = null
     private val cachedFavoriteApps = MutableStateFlow<List<InstalledTvApp>>(emptyList())
     private val cachedInputs = MutableStateFlow<List<TvInputSource>>(emptyList())
 
@@ -96,16 +100,17 @@ class MiraAccessibilityService : AccessibilityService() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         settingsRepository = SettingsRepository(this)
         appRepository = AppRepository(this)
-        systemActions = SystemActionsHelper(this)
+        systemActions = SystemActionsHelper(this) { hideOverlay() }
         tvInputRepository = TvInputRepository(this, systemActions)
         capabilityManager = CapabilityManager(this)
 
         serviceScope.launch {
             settingsRepository.settingsFlow.collectLatest { settings ->
+                val prev = settingsState.value
                 settingsState.value = settings
-                updateSoftwareDimmer(if (settings.operationMode == OperationMode.FULL_LAUNCHER) 0f else settings.softwareDimmerPercent)
-                if (settings.operationMode == OperationMode.FULL_LAUNCHER) { gestures.clear(); hideOverlay() }
-                if (_isOverlayVisible.value) refreshOverlayData()
+                updateSoftwareDimmer(if (settings.operationMode == OperationMode.FULL_LAUNCHER || !settings.overlayEnabled) 0f else settings.softwareDimmerPercent)
+                if (settings.operationMode == OperationMode.FULL_LAUNCHER || !settings.overlayEnabled) { gestures.clear(); hideOverlay() }
+                if (_isOverlayVisible.value && (prev.favoritePackages != settings.favoritePackages || prev.customInputs != settings.customInputs)) refreshOverlayData()
             }
         }
     }
@@ -132,7 +137,7 @@ class MiraAccessibilityService : AccessibilityService() {
             }
             return true
         }
-        if (currentSettings.operationMode == OperationMode.FULL_LAUNCHER ||
+        if (!currentSettings.overlayEnabled || currentSettings.operationMode == OperationMode.FULL_LAUNCHER ||
             keyMapper.isProtectedSystemKey(event.keyCode)) return false
         val key = RemoteGestureController.Key(event.deviceId, event.keyCode, event.scanCode)
         return when (event.action) {
@@ -143,7 +148,7 @@ class MiraAccessibilityService : AccessibilityService() {
     }
 
     private fun executeBinding(binding: RemoteButtonBinding) {
-        if (RemoteKeyDiagnosticsBus.testerActive.value || currentSettings.operationMode == OperationMode.FULL_LAUNCHER) return
+        if (RemoteKeyDiagnosticsBus.testerActive.value || currentSettings.operationMode == OperationMode.FULL_LAUNCHER || !currentSettings.overlayEnabled) return
         when (binding.action) {
             RemoteActionType.TOGGLE_MAIN_PANEL -> toggleOverlay(OverlayTab.QUICK)
             RemoteActionType.OPEN_FAVORITES_PANEL -> showOverlay(OverlayTab.FAVORITES)
@@ -158,11 +163,12 @@ class MiraAccessibilityService : AccessibilityService() {
     }
 
     private fun refreshOverlayData() {
-        serviceScope.launch {
+        refreshJob?.cancel()
+        refreshJob = serviceScope.launch {
             val settings = currentSettings
             val all = appRepository.loadInstalledApps(capabilityManager.hasUsageStatsPermission())
             cachedFavoriteApps.value = settings.favoritePackages.mapNotNull { pkg -> all.find { it.packageName == pkg } }
-            cachedInputs.value = tvInputRepository.loadInputs(settings.customInputs)
+            cachedInputs.value = withContext(Dispatchers.IO) { tvInputRepository.loadInputs(settings.customInputs) }
         }
     }
 
@@ -187,6 +193,8 @@ class MiraAccessibilityService : AccessibilityService() {
         overlayLifecycleOwner = owner
 
         val view = ComposeView(this).apply {
+            isFocusable = true
+            isFocusableInTouchMode = true
             setViewTreeLifecycleOwner(owner)
             setViewTreeViewModelStoreOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
@@ -196,6 +204,7 @@ class MiraAccessibilityService : AccessibilityService() {
                 val favorites by cachedFavoriteApps.collectAsState()
                 val inputs by cachedInputs.collectAsState()
                 CompositionLocalProvider(LocalLayoutDirection provides if (settings.languageCode.startsWith("ar")) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                MiraFontTheme(settings) {
                 FloatingSidebarOverlay(
                     settings = settings,
                     activeTab = activeTab,
@@ -220,8 +229,11 @@ class MiraAccessibilityService : AccessibilityService() {
                         hideOverlay()
                         openMainActivity("settings")
                     },
+                    onOpenDevice = { hideOverlay(); openMainActivity("device") },
+                    onOpenStorage = { hideOverlay(); openMainActivity("storage") },
                     onClose = { hideOverlay() }
                 )
+                }
                 }
             }
         }
@@ -253,6 +265,11 @@ class MiraAccessibilityService : AccessibilityService() {
             this.gravity = gravity
             dimAmount = currentSettings.overlayBackdropDim.coerceIn(0f, 0.75f)
             flags = flags or WindowManager.LayoutParams.FLAG_DIM_BEHIND
+            if (Build.VERSION.SDK_INT >= 31 && currentSettings.overlayBlurEnabled && !currentSettings.lowResourceMode &&
+                windowManager.isCrossWindowBlurEnabled) {
+                flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                setBlurBehindRadius((16 * density).toInt())
+            }
         }
 
         val added = runCatching {
@@ -274,6 +291,7 @@ class MiraAccessibilityService : AccessibilityService() {
     fun hideOverlay() {
         val view = overlayView ?: return
         runCatching { windowManager.removeView(view) }
+        view.disposeComposition()
         overlayLifecycleOwner?.onStop()
         overlayLifecycleOwner?.onDestroy()
         overlayView = null
@@ -340,14 +358,14 @@ class MiraAccessibilityService : AccessibilityService() {
 
         fun requestToggleOverlay(tab: OverlayTab = OverlayTab.QUICK): Boolean {
             val service = instance ?: return false
-            if (service.currentSettings.operationMode == OperationMode.FULL_LAUNCHER) return false
+            if (service.currentSettings.operationMode == OperationMode.FULL_LAUNCHER || !service.currentSettings.overlayEnabled) return false
             service.toggleOverlay(tab)
             return true
         }
 
         fun requestShowOverlay(tab: OverlayTab = OverlayTab.QUICK): Boolean {
             val service = instance ?: return false
-            if (service.currentSettings.operationMode == OperationMode.FULL_LAUNCHER) return false
+            if (service.currentSettings.operationMode == OperationMode.FULL_LAUNCHER || !service.currentSettings.overlayEnabled) return false
             service.showOverlay(tab)
             return true
         }

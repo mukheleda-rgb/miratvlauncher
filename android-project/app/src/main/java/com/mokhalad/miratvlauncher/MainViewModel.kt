@@ -1,6 +1,15 @@
 package com.mokhalad.miratvlauncher
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mokhalad.miratvlauncher.apps.AppRepository
@@ -37,7 +46,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val storageAnalyzer = StorageAnalyzer(application)
 
     val settings: StateFlow<MiraSettings> = settingsRepository.settingsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MiraSettings())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, MiraSettings())
 
     private val _apps = MutableStateFlow<List<InstalledTvApp>>(emptyList())
     val apps: StateFlow<List<InstalledTvApp>> = _apps.asStateFlow()
@@ -60,33 +69,76 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    private var refreshJob: Job? = null
+    private val packageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) { appRepository.clearCaches(); refreshAll() }
+    }
     init {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addDataScheme("package")
+        }
+        runCatching { ContextCompat.registerReceiver(application, packageReceiver, filter, ContextCompat.RECEIVER_EXPORTED) }
         refreshAll()
     }
 
+    override fun onCleared() {
+        runCatching { getApplication<Application>().unregisterReceiver(packageReceiver) }
+        super.onCleared()
+    }
+
     fun refreshAll() {
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             _isLoadingApps.value = true
             val caps = capabilityManager.inspect()
             _capabilities.value = caps
             _deviceInfo.value = deviceInfoProvider.capture()
             val loadedApps = appRepository.loadInstalledApps(caps.hasUsageStatsPermission)
             _apps.value = loadedApps
-            _inputs.value = tvInputRepository.loadInputs(settings.value.customInputs)
+            val customInputs = settingsRepository.settingsFlow.first().customInputs
+            _inputs.value = withContext(Dispatchers.IO) { tvInputRepository.loadInputs(customInputs) }
             _storageSummary.value = storageAnalyzer.analyze(loadedApps, caps.hasUsageStatsPermission)
             _isLoadingApps.value = false
         }
     }
 
     fun refreshCapabilitiesOnly() {
-        _capabilities.value = capabilityManager.inspect()
+        val caps = capabilityManager.inspect()
+        val usageChanged = caps.hasUsageStatsPermission != _capabilities.value.hasUsageStatsPermission
+        _capabilities.value = caps
         _deviceInfo.value = deviceInfoProvider.capture()
+        if (usageChanged) refreshAll()
+    }
+    fun customizeInput(id: String, label: String, hidden: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.update { s ->
+                s.copy(customInputs = s.customInputs.filterNot { it.inputId == id } +
+                    com.mokhalad.miratvlauncher.settings.CustomInputMeta(id, label.trim().take(40).ifBlank { null }, hidden = hidden))
+            }
+            _inputs.value = withContext(Dispatchers.IO) { tvInputRepository.loadInputs(settingsRepository.settingsFlow.first().customInputs) }
+        }
     }
 
     fun updateSettings(transform: (MiraSettings) -> MiraSettings) {
         viewModelScope.launch {
             settingsRepository.update(transform)
         }
+    }
+
+    fun createFolder(name: String) {
+        if (name.isBlank()) return
+        updateSettings { current ->
+            current.copy(folders = current.folders + com.mokhalad.miratvlauncher.settings.CustomFolder(java.util.UUID.randomUUID().toString(), name.trim().take(40)))
+        }
+    }
+    fun deleteFolder(id: String) { updateSettings { it.copy(folders = it.folders.filterNot { f -> f.id == id }) } }
+    fun toggleAppFolder(id: String, packageName: String) {
+        updateSettings { current -> current.copy(folders = current.folders.map { f ->
+            if (f.id != id) f else f.copy(packageNames = if (packageName in f.packageNames) f.packageNames - packageName else f.packageNames + packageName)
+        }) }
     }
 
     fun toggleFavorite(packageName: String) {
@@ -121,7 +173,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 baseOrder.removeAt(idx)
                 baseOrder.add(target, packageName)
             }
-            current.copy(manualAppOrder = baseOrder)
+            current.copy(manualAppOrder = baseOrder, sortOrder = com.mokhalad.miratvlauncher.settings.AppSortOrder.MANUAL)
         }
     }
 

@@ -58,7 +58,8 @@ fun InputsScreen(
     palette: MiraPalette,
     isArabic: Boolean,
     onSwitch: (String) -> Unit,
-    onOpenChooser: () -> Unit
+    onOpenChooser: () -> Unit,
+    onCustomize: (String, String, Boolean) -> Unit
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -83,7 +84,10 @@ fun InputsScreen(
                 fontSize = 12.sp
             )
         }
-        items(inputs) { src ->
+        items(inputs, key = { it.id }) { src ->
+            var editing by remember { mutableStateOf(false) }
+            var name by remember(src.label) { mutableStateOf(src.label) }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -97,9 +101,18 @@ fun InputsScreen(
                     Text(src.label, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Text("${src.id} · ${src.stateLabel}", color = palette.textSecondary, fontSize = 12.sp)
                 }
-                Button(onClick = { onSwitch(src.id) }) {
-                    Text(if (isArabic) "تبديل" else "Switch")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { onSwitch(src.id) }) { Text(if (isArabic) "تبديل" else "Switch") }
+                    Button(onClick = { editing = !editing }) { Text(if (isArabic) "تخصيص" else "Edit") }
                 }
+            }
+            if (editing) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, modifier = Modifier.weight(1f), singleLine = true)
+                    Button(onClick = { onCustomize(src.id, name, src.isHidden); editing = false }) { Text(if (isArabic) "حفظ" else "Save") }
+                    Button(onClick = { onCustomize(src.id, name, !src.isHidden); editing = false }) { Text(if (src.isHidden) "Show" else "Hide") }
+                }
+            }
             }
         }
     }
@@ -347,150 +360,6 @@ fun RemoteKeyTesterScreen(
             }
         }
         item { Text(lang("الأحداث في هذه الجلسة: ", "Events in this session: ") + history.size, color = palette.textSecondary) }
-    }
-}
-
-@Composable
-fun SettingsScreen(
-    settings: MiraSettings,
-    capabilities: DeviceCapabilities,
-    palette: MiraPalette,
-    isArabic: Boolean,
-    viewModel: MainViewModel
-) {
-    var jsonBuffer by remember { mutableStateOf("") }
-
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item {
-            Text(
-                text = if (isArabic) "وضع التشغيل" else "Operation Mode",
-                color = palette.textPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OperationMode.entries.forEach { mode ->
-                    Button(onClick = { viewModel.updateSettings { it.copy(operationMode = mode) } }) {
-                        Text("${if (settings.operationMode == mode) "✓ " else ""}${mode.name.replace("_", " ")}")
-                    }
-                }
-                Button(onClick = { viewModel.systemActions.openDefaultHomeChooser() }) {
-                    Text(if (isArabic) "اختيار اللانشر الافتراضي" else "Choose Default Home")
-                }
-                Button(onClick = { viewModel.systemActions.openGoogleTvHomeSafe() }) {
-                    Text(if (isArabic) "العودة إلى Google TV" else "Return to Google TV")
-                }
-            }
-        }
-
-        item {
-            Text(
-                text = if (isArabic) "اللغة والمظهر (RTL / LTR)" else "Language & Appearance (RTL / LTR)",
-                color = palette.textPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { viewModel.updateSettings { it.copy(languageCode = "ar") } }) { Text("العربية (RTL)") }
-                Button(onClick = { viewModel.updateSettings { it.copy(languageCode = "en") } }) { Text("English (LTR)") }
-                AppearanceMode.entries.forEach { mode ->
-                    Button(onClick = { viewModel.updateSettings { it.copy(appearanceMode = mode) } }) { Text(mode.name) }
-                }
-            }
-        }
-
-        item {
-            Text(
-                text = if (isArabic) "ثيمات MIRA (12 ثيماً)" else "MIRA Themes (12 Palettes)",
-                color = palette.textPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(6.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(MiraThemeId.entries) { id ->
-                    Button(onClick = { viewModel.updateSettings { it.copy(themeId = id) } }) {
-                        Text("${if (settings.themeId == id) "✓ " else ""}${if (isArabic) id.displayNameAr else id.displayName}")
-                    }
-                }
-            }
-        }
-
-        item {
-            Text(
-                text = if (isArabic) "إعدادات اللوحة العائمة" else "Floating Sidebar Settings",
-                color = palette.textPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OverlaySide.entries.forEach { side ->
-                    Button(onClick = { viewModel.updateSettings { it.copy(overlaySide = side) } }) {
-                        Text("Side: ${side.name}")
-                    }
-                }
-                Button(onClick = { viewModel.updateSettings { it.copy(overlayBlurEnabled = !it.overlayBlurEnabled) } }) {
-                    Text("Blur: ${if (settings.overlayBlurEnabled) "On" else "Off"}")
-                }
-                Button(onClick = { viewModel.updateSettings { it.copy(lowResourceMode = !it.lowResourceMode) } }) {
-                    Text("Low-RAM Mode: ${if (settings.lowResourceMode) "On" else "Off"}")
-                }
-            }
-        }
-
-        item {
-            Text(
-                text = if (isArabic) "الصلاحيات والخدمات" else "Permissions & Services",
-                color = palette.textPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { viewModel.systemActions.openAccessibilitySettings() }) {
-                    Text("Accessibility (${if (capabilities.hasAccessibilityEnabled) "Active" else "Off"})")
-                }
-                Button(onClick = { viewModel.systemActions.openOverlayPermissionSettings() }) {
-                    Text("Overlay Permission (${if (capabilities.hasOverlayPermission) "Granted" else "Off"})")
-                }
-                Button(onClick = { viewModel.systemActions.openUsageAccessSettings() }) {
-                    Text("Usage Stats (${if (capabilities.hasUsageStatsPermission) "Granted" else "Off"})")
-                }
-            }
-        }
-
-        item {
-            Text(
-                text = if (isArabic) "النسخ الاحتياطي واستيراد JSON" else "JSON Backup Export & Import",
-                color = palette.textPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { jsonBuffer = viewModel.exportSettingsJson() }) {
-                    Text(if (isArabic) "توليد نسخة JSON" else "Export JSON")
-                }
-                Button(onClick = { viewModel.importSettingsJson(jsonBuffer) }) {
-                    Text(if (isArabic) "استيراد JSON" else "Import JSON")
-                }
-                Button(onClick = { viewModel.resetAllSettings() }) {
-                    Text(if (isArabic) "إعادة ضبط الكل" else "Reset All Settings")
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = jsonBuffer,
-                onValueChange = { jsonBuffer = it },
-                placeholder = { Text("JSON settings payload…") },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(120.dp)
-            )
-        }
     }
 }
 

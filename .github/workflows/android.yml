@@ -27,10 +27,10 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
           log-accepted-android-sdk-licenses: false
-      - name: Unit tests and debug APK
-        run: gradle testDebugUnitTest assembleDebug --stacktrace
+      - name: Unit tests and APK builds
+        run: gradle testDebugUnitTest assembleDebug assembleRelease --stacktrace
       - name: Copy installable APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk ../MIRA-TV-Launcher.apk
+        run: cp app/build/outputs/apk/release/app-release.apk ../MIRA-TV-Launcher.apk
       - uses: actions/upload-artifact@v4
         with:
           name: MIRA-TV-Launcher
@@ -40,4 +40,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="build-${GITHUB_SHA::8}"
-          gh release create "$TAG" ../MIRA-TV-Launcher.apk --target "$GITHUB_SHA" --title "MIRA TV Launcher build ${GITHUB_SHA::8}" --notes "Debug-signed test APK. Device-specific remote shortcuts require physical TV testing."
+          gh release create "$TAG" ../MIRA-TV-Launcher.apk --target "$GITHUB_SHA" --title "MIRA TV Launcher build ${GITHUB_SHA::8}" --notes "Optimized, debug-signed sideload APK. Device-specific remote shortcuts require physical TV testing."

@@ -60,7 +60,7 @@ class TvInputRepository(
      * falls back cleanly to opening the official system input chooser.
      */
     fun switchToInput(inputId: String): Boolean {
-        val uri = TvContract.buildChannelUriForPassthroughInput(inputId)
+        val uri = runCatching { TvContract.buildChannelUriForPassthroughInput(inputId) }.getOrElse { return systemActions.openInputChooserShortcut() }
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
