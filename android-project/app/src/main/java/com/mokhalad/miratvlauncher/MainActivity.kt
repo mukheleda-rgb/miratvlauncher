@@ -1,0 +1,72 @@
+package com.mokhalad.miratvlauncher
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.core.os.LocaleListCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mokhalad.miratvlauncher.ui.MiraLauncherRoot
+import com.mokhalad.miratvlauncher.ui.MiraNavDestination
+
+class MainActivity : AppCompatActivity() {
+
+    private val viewModel: MainViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val initialDest = destinationFromIntent(intent)
+
+        setContent {
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
+
+            LaunchedEffect(settings.languageCode) {
+                val targetLocales = LocaleListCompat.forLanguageTags(settings.languageCode)
+                if (AppCompatDelegate.getApplicationLocales() != targetLocales) {
+                    AppCompatDelegate.setApplicationLocales(targetLocales)
+                }
+            }
+
+            val direction = if (settings.languageCode.startsWith("ar")) {
+                LayoutDirection.Rtl
+            } else {
+                LayoutDirection.Ltr
+            }
+
+            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                MiraLauncherRoot(
+                    viewModel = viewModel,
+                    initialDestination = initialDest
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshCapabilitiesOnly()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
+    private fun destinationFromIntent(intent: Intent?): MiraNavDestination {
+        return when (intent?.getStringExtra("start_destination")) {
+            "settings" -> MiraNavDestination.SETTINGS
+            "remote" -> MiraNavDestination.REMOTE
+            "inputs" -> MiraNavDestination.INPUTS
+            "device" -> MiraNavDestination.DEVICE
+            "storage" -> MiraNavDestination.STORAGE
+            else -> MiraNavDestination.HOME
+        }
+    }
+}

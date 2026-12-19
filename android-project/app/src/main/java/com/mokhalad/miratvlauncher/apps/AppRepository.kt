@@ -1,0 +1,155 @@
+package com.mokhalad.miratvlauncher.apps
+
+import android.app.usage.UsageStatsManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.graphics.drawable.Drawable
+import android.os.Build
+import android.util.LruCache
+import com.mokhalad.miratvlauncher.settings.AppSortOrder
+import com.mokhalad.miratvlauncher.settings.MiraSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+data class InstalledTvApp(
+    val packageName: String,
+    val label: String,
+    val versionName: String,
+    val isTvLeanbackApp: Boolean,
+    val isSystemApp: Boolean,
+    val firstInstallTime: Long,
+    val lastUsedTime: Long,
+    val estimatedApkSizeBytes: Long
+)
+
+class AppRepository(private val context: Context) {
+    private val pm: PackageManager = context.packageManager
+
+    // Memory-bounded LRU caches tailored for low-RAM TV hardware (MiTV_MZTU0).
+    private val iconCache = LruCache<String, Drawable>(48)
+    private val bannerCache = LruCache<String, Drawable>(24)
+
+    suspend fun loadInstalledApps(hasUsageStatsPermission: Boolean): List<InstalledTvApp> =
+        withContext(Dispatchers.IO) {
+            val leanbackPackages = queryPackagesForCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+            val standardPackages = queryPackagesForCategory(Intent.CATEGORY_LAUNCHER)
+            val allPackages = (leanbackPackages + standardPackages)
+                .filter { it != context.packageName }
+                .distinct()
+
+            val usageMap = if (hasUsageStatsPermission) queryRecentUsageMap() else emptyMap()
+
+            allPackages.mapNotNull { pkg ->
+                runCatching {
+                    val appInfo = pm.getApplicationInfo(pkg, 0)
+                    val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getPackageInfo(pkg, 0)
+                    }
+                    val apkFile = File(appInfo.sourceDir)
+                    val apkSize = if (apkFile.exists()) apkFile.length() else 0L
+                    InstalledTvApp(
+                        packageName = pkg,
+                        label = pm.getApplicationLabel(appInfo).toString(),
+                        versionName = pkgInfo.versionName ?: "—",
+                        isTvLeanbackApp = leanbackPackages.contains(pkg),
+                        isSystemApp = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0,
+                        firstInstallTime = pkgInfo.firstInstallTime,
+                        lastUsedTime = usageMap[pkg] ?: 0L,
+                        estimatedApkSizeBytes = apkSize
+                    )
+                }.getOrNull()
+            }.sortedBy { it.label.lowercase() }
+        }
+
+    fun getAppBannerOrIcon(packageName: String): Drawable? {
+        bannerCache.get(packageName)?.let { return it }
+        val banner = runCatching { pm.getApplicationBanner(packageName) }.getOrNull()
+        if (banner != null) {
+            bannerCache.put(packageName, banner)
+            return banner
+        }
+        return getAppIcon(packageName)
+    }
+
+    fun getAppIcon(packageName: String): Drawable? {
+        iconCache.get(packageName)?.let { return it }
+        val icon = runCatching { pm.getApplicationIcon(packageName) }.getOrNull()
+        if (icon != null) {
+            iconCache.put(packageName, icon)
+        }
+        return icon
+    }
+
+    fun clearCaches() {
+        iconCache.evictAll()
+        bannerCache.evictAll()
+    }
+
+    fun launchApp(packageName: String): Boolean {
+        val leanbackIntent = pm.getLeanbackLaunchIntentForPackage(packageName)
+        val launchIntent = leanbackIntent ?: pm.getLaunchIntentForPackage(packageName) ?: return false
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(launchIntent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun sortAndFilter(
+        apps: List<InstalledTvApp>,
+        settings: MiraSettings,
+        query: String,
+        includeHidden: Boolean = false
+    ): List<InstalledTvApp> {
+        val normalized = query.trim().lowercase()
+        val filtered = apps.filter { app ->
+            val visible = includeHidden || app.packageName !in settings.hiddenPackages
+            val matches = normalized.isEmpty() ||
+                app.label.lowercase().contains(normalized) ||
+                app.packageName.lowercase().contains(normalized)
+            visible && matches
+        }
+
+        return when (settings.sortOrder) {
+            AppSortOrder.NAME -> filtered.sortedBy { it.label.lowercase() }
+            AppSortOrder.INSTALL_DATE -> filtered.sortedByDescending { it.firstInstallTime }
+            AppSortOrder.RECENT_USAGE -> filtered.sortedByDescending { it.lastUsedTime }
+            AppSortOrder.MANUAL -> {
+                val orderIndex = settings.manualAppOrder.withIndex().associate { it.value to it.index }
+                filtered.sortedWith(
+                    compareBy<InstalledTvApp> { orderIndex[it.packageName] ?: Int.MAX_VALUE }
+                        .thenBy { it.label.lowercase() }
+                )
+            }
+        }
+    }
+
+    private fun queryPackagesForCategory(category: String): Set<String> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(category)
+        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(intent, 0)
+        }
+        return resolved.mapNotNull { it.activityInfo?.packageName }.toSet()
+    }
+
+    private fun queryRecentUsageMap(): Map<String, Long> {
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return emptyMap()
+        val now = System.currentTimeMillis()
+        val weekAgo = now - 7L * 24L * 60L * 60L * 1000L
+        return runCatching {
+            usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, weekAgo, now)
+                ?.groupBy { it.packageName }
+                ?.mapValues { entry -> entry.value.maxOfOrNull { it.lastTimeUsed } ?: 0L }
+                ?: emptyMap()
+        }.getOrDefault(emptyMap())
+    }
+}

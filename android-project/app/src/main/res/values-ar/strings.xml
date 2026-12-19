@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MIRA TV Launcher</string>
+    <string name="brand_signature">by MOKHALAD</string>
+    <string name="accessibility_service_label">لوحة تحكم MIRA TV وتخصيص الريموت</string>
+    <string name="accessibility_service_description">تعرض لوحة التحكم الجانبية العائمة فوق التطبيقات وتتيح تخصيص أزرار الريموت الملونة الأربعة. لا تقرأ الخدمة محتوى الشاشة ولا كلمات المرور ولا تسجل النشاط الشخصي.</string>
+
+    <string name="mode_full_launcher">وضع اللانشر الكامل</string>
+    <string name="mode_overlay_only">وضع اللوحة العائمة فقط</string>
+    <string name="mode_combined">الوضع المدمج</string>
+
+    <string name="section_favorites">التطبيقات المفضلة</string>
+    <string name="section_recent">المستخدمة مؤخراً</string>
+    <string name="section_inputs">مصادر HDMI والإدخال</string>
+    <string name="section_apps">جميع التطبيقات</string>
+    <string name="section_quick_settings">الإعدادات السريعة</string>
+
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_apps">التطبيقات</string>
+    <string name="nav_inputs">المصادر</string>
+    <string name="nav_device">الجهاز</string>
+    <string name="nav_storage">التخزين</string>
+    <string name="nav_remote">الريموت</string>
+    <string name="nav_settings">الإعدادات</string>
+
+    <string name="search_apps">ابحث عن التطبيقات…</string>
+    <string name="action_open">فتح</string>
+    <string name="action_favorite">تبديل المفضلة</string>
+    <string name="action_hide">إخفاء التطبيق</string>
+    <string name="action_unhide">إظهار التطبيق</string>
+    <string name="action_app_info">معلومات التطبيق</string>
+    <string name="action_uninstall">إزالة التثبيت</string>
+    <string name="action_move_left">نقل للأمام</string>
+    <string name="action_move_right">نقل للخلف</string>
+    <string name="action_add_folder">نقل إلى مجلد</string>
+    <string name="action_close">إغلاق</string>
+    <string name="action_reset_defaults">استعادة الافتراضي</string>
+    <string name="action_enable_service">تفعيل خدمة إمكانية الوصول</string>
+    <string name="action_return_google_tv">العودة إلى Google TV</string>
+    <string name="action_export_json">تصدير الإعدادات JSON</string>
+    <string name="action_import_json">استيراد الإعدادات JSON</string>
+
+    <string name="overlay_title">تحكم MIRA</string>
+    <string name="overlay_tab_quick">السريعة</string>
+    <string name="overlay_tab_favorites">المفضلة</string>
+    <string name="overlay_tab_picture">الصورة</string>
+    <string name="overlay_tab_sound">الصوت</string>
+    <string name="overlay_tab_inputs">المصادر</string>
+    <string name="overlay_tab_system">النظام</string>
+
+    <string name="key_red">الزر الأحمر</string>
+    <string name="key_green">الزر الأخضر</string>
+    <string name="key_yellow">الزر الأصفر</string>
+    <string name="key_blue">الزر الأزرق</string>
+    <string name="key_tester_title">مختبر أزرار الريموت</string>
+    <string name="key_tester_hint">اضغط على أي زر في الريموت لعرض KeyCode وScanCode وAction وRepeatCount وDeviceId والمصدر.</string>
+
+    <string name="system_restricted_note">مقيدة بالنظام دون Root على Android 14 / Xiaomi TV — يتم فتح شاشة إعدادات النظام الرسمية.</string>
+    <string name="dimmer_disclaimer">طبقة تعتيم بصرية للشاشة فقط — وليست تحكماً حقيقياً بالإضاءة الخلفية للوحة العرض.</string>
+    <string name="equalizer_disclaimer">لا يسمح نظام Android للتطبيقات العادية بتطبيق معادل صوت عام على تطبيقات البث الأخرى.</string>
+    <string name="cache_disclaimer">يمنع Android 14 مسح الذاكرة المؤقتة للتطبيقات الأخرى تلقائياً. افتح معلومات التطبيق للمسح الآمن.</string>
+    <string name="service_connected">الخدمة مفعلة</string>
+    <string name="service_disconnected">الخدمة غير مفعلة</string>
+</resources>

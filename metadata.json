@@ -1,0 +1,6 @@
+{
+  "name": "MIRA TV Launcher — by MOKHALAD",
+  "description": "Native Android TV Launcher & Floating Control Center codebase explorer, documentation, and Android Studio project exporter for Xiaomi Google TV.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
