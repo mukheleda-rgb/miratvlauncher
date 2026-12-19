@@ -18,6 +18,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Button
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mokhalad.miratvlauncher.overlay.MiraAccessibilityService
 import androidx.tv.material3.Text
 import com.mokhalad.miratvlauncher.MainViewModel
 import com.mokhalad.miratvlauncher.settings.*
@@ -33,6 +35,8 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                    isArabic: Boolean, viewModel: MainViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val actualService by MiraAccessibilityService.serviceRunning.collectAsStateWithLifecycle()
+    val overlayError by MiraAccessibilityService.overlayError.collectAsStateWithLifecycle()
     fun l(ar: String, en: String) = if (isArabic) ar else en
     fun update(transform: (MiraSettings) -> MiraSettings) = viewModel.updateSettings(transform)
     var wallpaperDestination by remember { mutableStateOf<String?>(null) }
@@ -175,6 +179,11 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
         }
         item {
             Heading(l("لوحة التحكم العائمة", "Floating control panel"), palette)
+            Text(l("حالة الخدمة: ", "Service: ") + if (actualService) l("متصلة", "connected") else l("غير متصلة", "not connected"), color = palette.textSecondary)
+            overlayError?.let { Text(it, color = palette.textSecondary, fontSize = 12.sp) }
+            Button(onClick = {
+                if (!MiraAccessibilityService.requestShowOverlay()) message = l("تعذر فتح اللوحة: تحقق من وضع التشغيل وخدمة إمكانية الوصول.", "Cannot show overlay; check mode and accessibility service.")
+            }) { Text(l("اختبار اللوحة", "Test overlay")) }
             Toggle(l("تفعيل اللوحة", "Enable panel"), settings.overlayEnabled) { update { s -> s.copy(overlayEnabled = !s.overlayEnabled) } }
             Choices(OverlaySide.entries, settings.overlaySide, { it.name }) { side -> update { it.copy(overlaySide = side) } }
             NumberControl(l("عرض اللوحة", "Panel width"), settings.overlayWidthDp.toInt(), 280..520, 20) { n -> update { it.copy(overlayWidthDp = n.toFloat()) } }

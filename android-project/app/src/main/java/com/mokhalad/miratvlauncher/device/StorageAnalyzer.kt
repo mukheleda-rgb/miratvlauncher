@@ -49,7 +49,7 @@ class StorageAnalyzer(private val context: Context) {
         val used = (total - avail).coerceAtLeast(0L)
 
         val storageStats = context.getSystemService(Context.STORAGE_STATS_SERVICE) as? StorageStatsManager
-        var exactAvailable = false
+        var measuredCount = 0
 
         val appSizes = apps.map { app ->
             val measuredSize = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && hasUsageStatsPermission && storageStats != null) {
@@ -60,8 +60,8 @@ class StorageAnalyzer(private val context: Context) {
                         app.packageName,
                         user
                     )
-                    exactAvailable = true
-                    stats.appBytes + stats.dataBytes + stats.cacheBytes
+                    measuredCount++
+                    stats.appBytes + stats.dataBytes
                 }.getOrDefault(app.estimatedApkSizeBytes)
             } else {
                 app.estimatedApkSizeBytes
@@ -82,7 +82,7 @@ class StorageAnalyzer(private val context: Context) {
             availableBytes = avail,
             largestApps = appSizes,
             accessibleDownloads = downloads,
-            exactAppSizesAvailable = exactAvailable
+            exactAppSizesAvailable = apps.isNotEmpty() && measuredCount == apps.size
         )
     }
 

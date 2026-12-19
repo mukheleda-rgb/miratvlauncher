@@ -8,7 +8,8 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.os.SystemClock
-import android.view.WindowManager
+import android.hardware.display.DisplayManager
+import android.view.Display
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -77,17 +78,21 @@ class DeviceInfoProvider(private val context: Context) {
     }
 
     private fun readDisplayMetrics(): Triple<Int, Int, Float> {
-        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = wm.currentWindowMetrics.bounds
-            val rate = context.display?.refreshRate ?: 60f
-            Triple(bounds.width(), bounds.height(), rate)
-        } else {
-            @Suppress("DEPRECATION")
-            val display = wm.defaultDisplay
-            @Suppress("DEPRECATION")
-            val point = android.graphics.Point().also { display.getRealSize(it) }
-            Triple(point.x, point.y, display.refreshRate)
+        // Application contexts are not visual contexts on Android 14.
+        // Query the physical display through DisplayManager rather than Context.display
+        // (which can throw UnsupportedOperationException before MainActivity is drawn).
+        return runCatching {
+            val manager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+            val display = manager?.getDisplay(Display.DEFAULT_DISPLAY)
+            val mode = display?.mode
+            if (mode != null) Triple(mode.physicalWidth, mode.physicalHeight, mode.refreshRate)
+            else {
+                val dm = context.resources.displayMetrics
+                Triple(dm.widthPixels, dm.heightPixels, 0f)
+            }
+        }.getOrElse {
+            val dm = context.resources.displayMetrics
+            Triple(dm.widthPixels, dm.heightPixels, 0f)
         }
     }
 

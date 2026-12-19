@@ -120,6 +120,7 @@ class MiraAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        gestures.clear()
         hideOverlay()
     }
 
@@ -172,20 +173,14 @@ class MiraAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun toggleOverlay(tab: OverlayTab = OverlayTab.QUICK) {
-        if (_isOverlayVisible.value) {
-            hideOverlay()
-        } else {
-            showOverlay(tab)
-        }
-    }
+    fun toggleOverlay(tab: OverlayTab = OverlayTab.QUICK): Boolean =
+        if (_isOverlayVisible.value) { hideOverlay(); true } else showOverlay(tab)
 
-    fun showOverlay(tab: OverlayTab = OverlayTab.QUICK) {
+    fun showOverlay(tab: OverlayTab = OverlayTab.QUICK): Boolean {
         _activeTab.value = tab
 
-        if (_isOverlayVisible.value && overlayView != null) {
-            return
-        }
+        if (_isOverlayVisible.value && overlayView != null) return true
+        if (!currentSettings.overlayEnabled || currentSettings.operationMode == OperationMode.FULL_LAUNCHER) return false
 
         refreshOverlayData()
 
@@ -272,12 +267,18 @@ class MiraAccessibilityService : AccessibilityService() {
             }
         }
 
-        val added = runCatching {
-            windowManager.addView(view, params)
-            true
-        }.getOrDefault(false)
+        val addResult = runCatching { windowManager.addView(view, params) }
+        val added = addResult.isSuccess
+        _overlayError.value = addResult.exceptionOrNull()?.let { it.javaClass.simpleName + ": " + (it.message ?: "Overlay not allowed") }
 
         if (added) {
+            if (!currentSettings.disableAllEffects && !currentSettings.lowResourceMode) {
+                val fromLeft = gravity and Gravity.HORIZONTAL_GRAVITY_MASK == Gravity.LEFT
+                view.translationX = if (fromLeft) -widthPx.toFloat() else widthPx.toFloat()
+                view.alpha = 0.6f
+                view.animate().translationX(0f).alpha(1f)
+                    .setDuration((180 / currentSettings.animationSpeedFactor.coerceIn(0.5f, 2f)).toLong()).start()
+            }
             overlayView = view
             owner.onStart()
             _isOverlayVisible.value = true
@@ -286,10 +287,12 @@ class MiraAccessibilityService : AccessibilityService() {
             owner.onDestroy()
             overlayLifecycleOwner = null
         }
+        return added
     }
 
     fun hideOverlay() {
         val view = overlayView ?: return
+        view.animate().cancel()
         runCatching { windowManager.removeView(view) }
         view.disposeComposition()
         overlayLifecycleOwner?.onStop()
@@ -355,19 +358,19 @@ class MiraAccessibilityService : AccessibilityService() {
 
         private val _serviceRunning = MutableStateFlow(false)
         val serviceRunning: StateFlow<Boolean> = _serviceRunning.asStateFlow()
+        private val _overlayError = MutableStateFlow<String?>(null)
+        val overlayError: StateFlow<String?> = _overlayError.asStateFlow()
 
         fun requestToggleOverlay(tab: OverlayTab = OverlayTab.QUICK): Boolean {
             val service = instance ?: return false
             if (service.currentSettings.operationMode == OperationMode.FULL_LAUNCHER || !service.currentSettings.overlayEnabled) return false
-            service.toggleOverlay(tab)
-            return true
+            return service.toggleOverlay(tab)
         }
 
         fun requestShowOverlay(tab: OverlayTab = OverlayTab.QUICK): Boolean {
             val service = instance ?: return false
             if (service.currentSettings.operationMode == OperationMode.FULL_LAUNCHER || !service.currentSettings.overlayEnabled) return false
-            service.showOverlay(tab)
-            return true
+            return service.showOverlay(tab)
         }
 
         fun requestHideOverlay() {

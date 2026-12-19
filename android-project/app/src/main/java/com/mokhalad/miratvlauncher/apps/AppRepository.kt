@@ -52,7 +52,8 @@ class AppRepository(private val context: Context) {
                         pm.getPackageInfo(pkg, 0)
                     }
                     val apkFile = File(appInfo.sourceDir)
-                    val apkSize = if (apkFile.exists()) apkFile.length() else 0L
+                    val apkSize = (if (apkFile.exists()) apkFile.length() else 0L) +
+                        (appInfo.splitSourceDirs?.sumOf { File(it).length() } ?: 0L)
                     InstalledTvApp(
                         packageName = pkg,
                         label = pm.getApplicationLabel(appInfo).toString(),

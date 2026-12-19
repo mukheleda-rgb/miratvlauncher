@@ -93,7 +93,8 @@ enum class MiraNavDestination(val labelEn: String, val labelAr: String) {
 @Composable
 fun MiraLauncherRoot(
     viewModel: MainViewModel,
-    initialDestination: MiraNavDestination = MiraNavDestination.HOME
+    initialDestination: MiraNavDestination = MiraNavDestination.HOME,
+    navigationVersion: Int = 0
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val apps by viewModel.apps.collectAsStateWithLifecycle()
@@ -109,7 +110,7 @@ fun MiraLauncherRoot(
         MiraThemeEngine.resolve(settings.themeId, settings.appearanceMode, systemDark = dark)
     }
 
-    var currentDest by remember(initialDestination) { mutableStateOf(initialDestination) }
+    var currentDest by remember(initialDestination, navigationVersion) { mutableStateOf(initialDestination) }
     val accent = rememberWallpaperAccent(settings, currentDest)
     val palette = if (accent != null) basePalette.copy(primary = accent, focusBorder = accent, gradientStart = accent) else basePalette
     var includeHidden by remember { mutableStateOf(false) }
@@ -562,7 +563,7 @@ private fun TvAppCard(
     val bitmap by produceState<ImageBitmap?>(null, app.packageName) {
         value = withContext(Dispatchers.IO) {
             val drawable = viewModel.appRepository.getAppBannerOrIcon(app.packageName)
-            runCatching { drawable?.toBitmap(width = 240, height = 135)?.asImageBitmap() }.getOrNull()
+            runCatching { drawable?.let { synchronized(it) { it.toBitmap(width = 240, height = 135).asImageBitmap() } } }.getOrNull()
         }
     }
     /* old drawable computation removed */

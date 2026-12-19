@@ -24,16 +24,16 @@ import com.mokhalad.miratvlauncher.ui.MiraNavDestination
 class MainActivity : AppCompatActivity() {
 
     private val viewModel: MainViewModel by viewModels()
-    private val destination = MutableStateFlow(MiraNavDestination.HOME)
+    private val destination = MutableStateFlow(MiraNavDestination.HOME to 0)
     private val diagnosticsMapper = RemoteKeyMapper()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        destination.value = destinationFromIntent(intent)
+        destination.value = destinationFromIntent(intent) to (destination.value.second + 1)
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
-            val initialDest by destination.collectAsStateWithLifecycle()
+            val navRequest by destination.collectAsStateWithLifecycle()
 
             LaunchedEffect(settings.languageCode) {
                 val targetLocales = LocaleListCompat.forLanguageTags(settings.languageCode)
@@ -51,7 +51,8 @@ class MainActivity : AppCompatActivity() {
             CompositionLocalProvider(LocalLayoutDirection provides direction) {
                 MiraLauncherRoot(
                     viewModel = viewModel,
-                    initialDestination = initialDest
+                    initialDestination = navRequest.first,
+                    navigationVersion = navRequest.second
                 )
             }
         }
@@ -65,7 +66,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        destination.value = destinationFromIntent(intent)
+        destination.value = destinationFromIntent(intent) to (destination.value.second + 1)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
