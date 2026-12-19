@@ -150,6 +150,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun calibrateButton(buttonId: RemoteButtonId, keyCode: Int, scanCode: Int) {
+        val mapper = com.mokhalad.miratvlauncher.remote.RemoteKeyMapper()
+        if (mapper.isProtectedSystemKey(keyCode) || (keyCode == 0 && scanCode == 0)) return
+        updateSettings { current ->
+            val conflict = current.remoteBindings.any {
+                it.buttonId != buttonId && (
+                    (scanCode != 0 && it.customScanCode == scanCode) ||
+                    (keyCode != 0 && it.customKeyCode == keyCode && (scanCode == 0 || it.customScanCode == null))
+                )
+            }
+            if (conflict) {
+                _statusMessage.value = "Key is already assigned to another color."
+                current
+            } else {
+                val existing = current.remoteBindings.filter { it.buttonId == buttonId }.ifEmpty {
+                    MiraSettings.defaultRemoteBindings().filter { it.buttonId == buttonId }
+                }
+                current.copy(remoteBindings = current.remoteBindings.filterNot { it.buttonId == buttonId } +
+                    existing.map { it.copy(customKeyCode = keyCode.takeIf { it != 0 }, customScanCode = scanCode.takeIf { it != 0 }) })
+            }
+        }
+    }
+
     fun resetRemoteDefaults() {
         updateSettings { it.copy(remoteBindings = MiraSettings.defaultRemoteBindings()) }
         _statusMessage.value = "Remote button defaults restored."

@@ -5,12 +5,19 @@ import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
@@ -19,6 +26,9 @@ import com.mokhalad.miratvlauncher.apps.AppRepository
 import com.mokhalad.miratvlauncher.apps.InstalledTvApp
 import com.mokhalad.miratvlauncher.remote.RemoteKeyDiagnosticsBus
 import com.mokhalad.miratvlauncher.remote.RemoteKeyMapper
+import com.mokhalad.miratvlauncher.remote.RemoteGestureController
+import com.mokhalad.miratvlauncher.settings.RemoteButtonBinding
+import com.mokhalad.miratvlauncher.settings.OperationMode
 import com.mokhalad.miratvlauncher.settings.MiraSettings
 import com.mokhalad.miratvlauncher.settings.OverlaySide
 import com.mokhalad.miratvlauncher.settings.RemoteActionType
@@ -52,7 +62,19 @@ class MiraAccessibilityService : AccessibilityService() {
     private lateinit var capabilityManager: CapabilityManager
     private val keyMapper = RemoteKeyMapper()
 
-    private var currentSettings = MiraSettings()
+    private val settingsState = MutableStateFlow(MiraSettings())
+    private val currentSettings get() = settingsState.value
+    private val handler = Handler(Looper.getMainLooper())
+    private val gestures = RemoteGestureController(
+        schedule = { millis, task ->
+            val runnable = Runnable { task() }
+            handler.postDelayed(runnable, millis)
+            val cancel: () -> Unit = { handler.removeCallbacks(runnable) }
+            cancel
+        },
+        dispatch = { binding -> executeBinding(binding) }
+    )
+    private var backCaptured = false
     private var overlayView: ComposeView? = null
     private var overlayLifecycleOwner: OverlayLifecycleOwner? = null
     private var dimmerView: View? = null
@@ -63,8 +85,8 @@ class MiraAccessibilityService : AccessibilityService() {
     private val _activeTab = MutableStateFlow(OverlayTab.QUICK)
     val activeTab: StateFlow<OverlayTab> = _activeTab.asStateFlow()
 
-    private var cachedFavoriteApps: List<InstalledTvApp> = emptyList()
-    private var cachedInputs: List<TvInputSource> = emptyList()
+    private val cachedFavoriteApps = MutableStateFlow<List<InstalledTvApp>>(emptyList())
+    private val cachedInputs = MutableStateFlow<List<TvInputSource>>(emptyList())
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -80,8 +102,10 @@ class MiraAccessibilityService : AccessibilityService() {
 
         serviceScope.launch {
             settingsRepository.settingsFlow.collectLatest { settings ->
-                currentSettings = settings
-                updateSoftwareDimmer(settings.softwareDimmerPercent)
+                settingsState.value = settings
+                updateSoftwareDimmer(if (settings.operationMode == OperationMode.FULL_LAUNCHER) 0f else settings.softwareDimmerPercent)
+                if (settings.operationMode == OperationMode.FULL_LAUNCHER) { gestures.clear(); hideOverlay() }
+                if (_isOverlayVisible.value) refreshOverlayData()
             }
         }
     }
@@ -95,43 +119,51 @@ class MiraAccessibilityService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        val log = keyMapper.toDiagnosticLog(event, receivedByAccessibility = true, settings = currentSettings)
-        RemoteKeyDiagnosticsBus.emit(log)
-
-        // Never block remote keys while user is inspecting raw codes in Remote Key Tester.
         if (RemoteKeyDiagnosticsBus.testerActive.value) {
+            gestures.clear()
+            RemoteKeyDiagnosticsBus.emit(keyMapper.toDiagnosticLog(event, true, currentSettings))
             return false
         }
-
-        // Handle Back button strictly to dismiss our own open overlay without hijacking system Back.
-        if (_isOverlayVisible.value && event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-            hideOverlay()
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && (_isOverlayVisible.value || backCaptured)) {
+            if (event.action == KeyEvent.ACTION_DOWN) backCaptured = true
+            if (event.action == KeyEvent.ACTION_UP) {
+                backCaptured = false
+                if (!event.isCanceled) hideOverlay()
+            }
             return true
         }
-
-        // Never intercept protected system keys (Power, Home, Volume, D-pad).
-        if (keyMapper.isProtectedSystemKey(event.keyCode)) {
-            return false
+        if (currentSettings.operationMode == OperationMode.FULL_LAUNCHER ||
+            keyMapper.isProtectedSystemKey(event.keyCode)) return false
+        val key = RemoteGestureController.Key(event.deviceId, event.keyCode, event.scanCode)
+        return when (event.action) {
+            KeyEvent.ACTION_DOWN -> gestures.down(key, keyMapper.enabledBindings(currentSettings, event.keyCode, event.scanCode), event.repeatCount)
+            KeyEvent.ACTION_UP -> gestures.up(key, event.isCanceled)
+            else -> false
         }
+    }
 
-        val pressType = keyMapper.detectPressType(event) ?: return false
-        val binding = keyMapper.findBindingForEvent(currentSettings, event.keyCode, event.scanCode, pressType)
-            ?: return false
-
+    private fun executeBinding(binding: RemoteButtonBinding) {
+        if (RemoteKeyDiagnosticsBus.testerActive.value || currentSettings.operationMode == OperationMode.FULL_LAUNCHER) return
         when (binding.action) {
             RemoteActionType.TOGGLE_MAIN_PANEL -> toggleOverlay(OverlayTab.QUICK)
             RemoteActionType.OPEN_FAVORITES_PANEL -> showOverlay(OverlayTab.FAVORITES)
             RemoteActionType.OPEN_PICTURE_SOUND_PANEL -> showOverlay(OverlayTab.PICTURE)
             RemoteActionType.OPEN_SYSTEM_QUICK_PANEL -> showOverlay(OverlayTab.SYSTEM)
             RemoteActionType.OPEN_INPUTS_PANEL -> showOverlay(OverlayTab.INPUTS)
-            RemoteActionType.LAUNCH_APP -> {
-                binding.targetPackage?.let { appRepository.launchApp(it) }
-            }
-            RemoteActionType.OPEN_HOME_LAUNCHER -> openMainActivity("home")
-            RemoteActionType.OPEN_SETTINGS_SCREEN -> openMainActivity("settings")
-            RemoteActionType.NONE -> return false
+            RemoteActionType.LAUNCH_APP -> { hideOverlay(); binding.targetPackage?.let { appRepository.launchApp(it) } }
+            RemoteActionType.OPEN_HOME_LAUNCHER -> { hideOverlay(); openMainActivity("home") }
+            RemoteActionType.OPEN_SETTINGS_SCREEN -> { hideOverlay(); openMainActivity("settings") }
+            RemoteActionType.NONE -> Unit
         }
-        return true
+    }
+
+    private fun refreshOverlayData() {
+        serviceScope.launch {
+            val settings = currentSettings
+            val all = appRepository.loadInstalledApps(capabilityManager.hasUsageStatsPermission())
+            cachedFavoriteApps.value = settings.favoritePackages.mapNotNull { pkg -> all.find { it.packageName == pkg } }
+            cachedInputs.value = tvInputRepository.loadInputs(settings.customInputs)
+        }
     }
 
     fun toggleOverlay(tab: OverlayTab = OverlayTab.QUICK) {
@@ -149,12 +181,7 @@ class MiraAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Load favorites and inputs asynchronously without blocking overlay animation or full app list.
-        serviceScope.launch {
-            val all = appRepository.loadInstalledApps(capabilityManager.hasUsageStatsPermission())
-            cachedFavoriteApps = all.filter { it.packageName in currentSettings.favoritePackages }
-            cachedInputs = tvInputRepository.loadInputs(currentSettings.customInputs)
-        }
+        refreshOverlayData()
 
         val owner = OverlayLifecycleOwner().apply { onCreate() }
         overlayLifecycleOwner = owner
@@ -164,12 +191,17 @@ class MiraAccessibilityService : AccessibilityService() {
             setViewTreeViewModelStoreOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
+                val settings by settingsState.collectAsState()
+                val activeTab by _activeTab.collectAsState()
+                val favorites by cachedFavoriteApps.collectAsState()
+                val inputs by cachedInputs.collectAsState()
+                CompositionLocalProvider(LocalLayoutDirection provides if (settings.languageCode.startsWith("ar")) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                 FloatingSidebarOverlay(
-                    settings = currentSettings,
-                    activeTab = _activeTab.value,
+                    settings = settings,
+                    activeTab = activeTab,
                     onSelectTab = { _activeTab.value = it },
-                    favoriteApps = cachedFavoriteApps,
-                    inputs = cachedInputs,
+                    favoriteApps = favorites,
+                    inputs = inputs,
                     systemActions = systemActions,
                     onLaunchApp = { pkg ->
                         hideOverlay()
@@ -190,15 +222,16 @@ class MiraAccessibilityService : AccessibilityService() {
                     },
                     onClose = { hideOverlay() }
                 )
+                }
             }
         }
 
         val density = resources.displayMetrics.density
         val widthPx = (currentSettings.overlayWidthDp.coerceIn(280f, 520f) * density).toInt()
         val gravity = when (currentSettings.overlaySide) {
-            OverlaySide.LEFT -> Gravity.START or Gravity.TOP
-            OverlaySide.RIGHT -> Gravity.END or Gravity.TOP
-            OverlaySide.END_EDGE -> Gravity.END or Gravity.TOP
+            OverlaySide.LEFT -> Gravity.LEFT or Gravity.TOP
+            OverlaySide.RIGHT -> Gravity.RIGHT or Gravity.TOP
+            OverlaySide.END_EDGE -> (if (currentSettings.languageCode.startsWith("ar")) Gravity.LEFT else Gravity.RIGHT) or Gravity.TOP
         }
 
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -214,7 +247,7 @@ class MiraAccessibilityService : AccessibilityService() {
             WindowManager.LayoutParams.MATCH_PARENT,
             overlayType,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
             this.gravity = gravity
@@ -287,6 +320,8 @@ class MiraAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        gestures.clear()
+        handler.removeCallbacksAndMessages(null)
         hideOverlay()
         dimmerView?.let { runCatching { windowManager.removeView(it) } }
         dimmerView = null
@@ -305,12 +340,14 @@ class MiraAccessibilityService : AccessibilityService() {
 
         fun requestToggleOverlay(tab: OverlayTab = OverlayTab.QUICK): Boolean {
             val service = instance ?: return false
+            if (service.currentSettings.operationMode == OperationMode.FULL_LAUNCHER) return false
             service.toggleOverlay(tab)
             return true
         }
 
         fun requestShowOverlay(tab: OverlayTab = OverlayTab.QUICK): Boolean {
             val service = instance ?: return false
+            if (service.currentSettings.operationMode == OperationMode.FULL_LAUNCHER) return false
             service.showOverlay(tab)
             return true
         }

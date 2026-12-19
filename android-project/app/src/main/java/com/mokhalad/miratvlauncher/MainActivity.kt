@@ -2,6 +2,11 @@ package com.mokhalad.miratvlauncher
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
+import com.mokhalad.miratvlauncher.remote.RemoteKeyDiagnosticsBus
+import com.mokhalad.miratvlauncher.remote.RemoteKeyMapper
+import com.mokhalad.miratvlauncher.overlay.MiraAccessibilityService
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
@@ -19,13 +24,16 @@ import com.mokhalad.miratvlauncher.ui.MiraNavDestination
 class MainActivity : AppCompatActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+    private val destination = MutableStateFlow(MiraNavDestination.HOME)
+    private val diagnosticsMapper = RemoteKeyMapper()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val initialDest = destinationFromIntent(intent)
+        destination.value = destinationFromIntent(intent)
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
+            val initialDest by destination.collectAsStateWithLifecycle()
 
             LaunchedEffect(settings.languageCode) {
                 val targetLocales = LocaleListCompat.forLanguageTags(settings.languageCode)
@@ -57,6 +65,14 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        destination.value = destinationFromIntent(intent)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (RemoteKeyDiagnosticsBus.testerActive.value && !MiraAccessibilityService.serviceRunning.value) {
+            RemoteKeyDiagnosticsBus.emit(diagnosticsMapper.toDiagnosticLog(event, false, viewModel.settings.value))
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun destinationFromIntent(intent: Intent?): MiraNavDestination {

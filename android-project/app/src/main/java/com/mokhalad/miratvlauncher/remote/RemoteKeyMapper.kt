@@ -30,28 +30,34 @@ object RemoteKeyDiagnosticsBus {
     private val _lastEvent = MutableStateFlow<RemoteKeyEventLog?>(null)
     val lastEvent: StateFlow<RemoteKeyEventLog?> = _lastEvent.asStateFlow()
 
+    private val _lastCandidate = MutableStateFlow<RemoteKeyEventLog?>(null)
+    val lastCandidate: StateFlow<RemoteKeyEventLog?> = _lastCandidate.asStateFlow()
+
     private val _history = MutableStateFlow<List<RemoteKeyEventLog>>(emptyList())
     val history: StateFlow<List<RemoteKeyEventLog>> = _history.asStateFlow()
 
     fun setTesterActive(active: Boolean) {
         _testerActive.value = active
+        if (!active) clear()
     }
 
     fun emit(log: RemoteKeyEventLog) {
+        if (!_testerActive.value) return
         _lastEvent.value = log
+        if (log.action == "ACTION_DOWN" && log.repeatCount == 0 && !RemoteKeyMapper().isProtectedSystemKey(log.keyCode)) {
+            _lastCandidate.value = log
+        }
         _history.value = (listOf(log) + _history.value).take(20)
     }
 
     fun clear() {
         _lastEvent.value = null
+        _lastCandidate.value = null
         _history.value = emptyList()
     }
 }
 
 class RemoteKeyMapper {
-
-    private var lastUpKeyCode: Int = KeyEvent.KEYCODE_UNKNOWN
-    private var lastUpTimestampMs: Long = 0L
 
     private val neverInterceptKeys = setOf(
         KeyEvent.KEYCODE_POWER,
@@ -66,7 +72,12 @@ class RemoteKeyMapper {
         KeyEvent.KEYCODE_DPAD_LEFT,
         KeyEvent.KEYCODE_DPAD_RIGHT,
         KeyEvent.KEYCODE_DPAD_CENTER,
-        KeyEvent.KEYCODE_ENTER
+        KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_MENU,
+        KeyEvent.KEYCODE_SETTINGS, KeyEvent.KEYCODE_BUTTON_MODE,
+        KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
+        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
+        KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS
     )
 
     fun isProtectedSystemKey(keyCode: Int): Boolean = keyCode in neverInterceptKeys
@@ -85,40 +96,23 @@ class RemoteKeyMapper {
         bindings: List<RemoteButtonBinding>
     ): RemoteButtonId? {
         // Prefer user-calibrated ScanCode / KeyCode from Xiaomi Remote Key Tester first.
-        val customMatch = bindings.firstOrNull { binding ->
-            binding.enabled && (
-                (binding.customScanCode != null && binding.customScanCode == scanCode && scanCode != 0) ||
-                    (binding.customKeyCode != null && binding.customKeyCode == keyCode)
-                )
+        val scanMatch = bindings.firstOrNull { scanCode != 0 && it.customScanCode == scanCode }
+        if (scanMatch != null) return scanMatch.buttonId
+        val codeMatch = bindings.firstOrNull {
+            keyCode != KeyEvent.KEYCODE_UNKNOWN && it.customKeyCode == keyCode &&
+                (it.customScanCode == null || scanCode == 0)
         }
-        if (customMatch != null) return customMatch.buttonId
+        if (codeMatch != null) return codeMatch.buttonId
 
         return resolveStandardButton(keyCode)
     }
 
-    fun detectPressType(event: KeyEvent, nowMs: Long = System.currentTimeMillis()): RemotePressType? {
-        return when (event.action) {
-            KeyEvent.ACTION_DOWN -> {
-                if (event.repeatCount == 1 || (event.flags and KeyEvent.FLAG_LONG_PRESS) != 0) {
-                    RemotePressType.LONG
-                } else {
-                    null
-                }
-            }
-            KeyEvent.ACTION_UP -> {
-                if (event.isLongPress) {
-                    null
-                } else if (lastUpKeyCode == event.keyCode && (nowMs - lastUpTimestampMs) in 80L..380L) {
-                    lastUpKeyCode = KeyEvent.KEYCODE_UNKNOWN
-                    lastUpTimestampMs = 0L
-                    RemotePressType.DOUBLE
-                } else {
-                    lastUpKeyCode = event.keyCode
-                    lastUpTimestampMs = nowMs
-                    RemotePressType.SINGLE
-                }
-            }
-            else -> null
+    fun enabledBindings(settings: MiraSettings, keyCode: Int, scanCode: Int): List<RemoteButtonBinding> {
+        if (isProtectedSystemKey(keyCode)) return emptyList()
+        val button = matchButtonId(keyCode, scanCode, settings.remoteBindings) ?: return emptyList()
+        return settings.remoteBindings.filter {
+            it.buttonId == button && it.enabled && it.action != RemoteActionType.NONE &&
+                (it.action != RemoteActionType.LAUNCH_APP || !it.targetPackage.isNullOrBlank())
         }
     }
 

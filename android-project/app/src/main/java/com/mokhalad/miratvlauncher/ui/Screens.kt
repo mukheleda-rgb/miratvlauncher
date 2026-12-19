@@ -30,6 +30,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.tv.material3.Button
 import androidx.tv.material3.Text
 import com.mokhalad.miratvlauncher.MainViewModel
@@ -241,120 +244,109 @@ fun RemoteKeyTesterScreen(
     viewModel: MainViewModel
 ) {
     val lastEvent by RemoteKeyDiagnosticsBus.lastEvent.collectAsStateWithLifecycle()
+    val candidate by RemoteKeyDiagnosticsBus.lastCandidate.collectAsStateWithLifecycle()
     val history by RemoteKeyDiagnosticsBus.history.collectAsStateWithLifecycle()
+    val apps by viewModel.apps.collectAsStateWithLifecycle()
+    var pressType by remember { mutableStateOf(RemotePressType.SINGLE) }
+    var launchTarget by remember { mutableStateOf<RemoteButtonId?>(null) }
+    val owner = LocalLifecycleOwner.current
+    fun lang(ar: String, en: String) = if (isArabic) ar else en
 
-    DisposableEffect(Unit) {
-        RemoteKeyDiagnosticsBus.setTesterActive(true)
-        onDispose { RemoteKeyDiagnosticsBus.setTesterActive(false) }
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) RemoteKeyDiagnosticsBus.setTesterActive(true)
+            if (event == Lifecycle.Event.ON_PAUSE) RemoteKeyDiagnosticsBus.setTesterActive(false)
+        }
+        owner.lifecycle.addObserver(observer)
+        RemoteKeyDiagnosticsBus.setTesterActive(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            RemoteKeyDiagnosticsBus.setTesterActive(false)
+        }
     }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column {
-                    Text(
-                        text = if (isArabic) "مختبر وتخصيص أزرار الريموت الأربعة" else "Remote Key Tester & 4-Button Mapper",
-                        color = palette.textPrimary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (capabilities.hasAccessibilityEnabled) {
-                            "AccessibilityService connected — press any Xiaomi remote button to inspect raw codes."
-                        } else {
-                            "AccessibilityService is NOT enabled. Enable it first to capture key events globally."
-                        },
-                        color = palette.textSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { viewModel.systemActions.openAccessibilitySettings() }) {
-                        Text(if (isArabic) "تفعيل الخدمة" else "Enable Service")
-                    }
-                    Button(onClick = { viewModel.resetRemoteDefaults() }) {
-                        Text(if (isArabic) "استعادة الافتراضي" else "Reset Defaults")
-                    }
-                }
+            Text(lang("مختبر أزرار الريموت", "Remote key tester"), color = palette.textPrimary, fontSize = 22.sp)
+            Text(
+                if (capabilities.hasAccessibilityEnabled)
+                    lang("اضغط الزر الملون، ثم احفظه. لا تُحفظ أحداث التنقل.", "Press a colored key, then assign it. Navigation keys are protected.")
+                else lang("فعّل خدمة إمكانية الوصول للاختبار العام. يمكن اختبار الأحداث المحلية هنا.", "Enable accessibility for global testing. Local events can be tested here."),
+                color = palette.textSecondary, fontSize = 13.sp
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { viewModel.systemActions.openAccessibilitySettings() }) { Text(lang("تفعيل الخدمة", "Enable service")) }
+                Button(onClick = { RemoteKeyDiagnosticsBus.clear() }) { Text(lang("مسح الاختبار", "Clear test")) }
+                Button(onClick = { viewModel.resetRemoteDefaults() }) { Text(lang("استعادة الافتراضي", "Reset")) }
             }
         }
-
-        if (lastEvent != null) {
+        lastEvent?.let { e ->
             item {
-                val e = lastEvent!!
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.surfaceElevated)
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text("Latest Event: ${e.detectedButtonName}", color = palette.primary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = "KeyCode=${e.keyCode} · ScanCode=${e.scanCode} · Action=${e.action} · Repeat=${e.repeatCount} · DeviceId=${e.deviceId} · Source=${e.source} · ViaAccessibility=${e.receivedByAccessibility}",
-                        color = palette.textPrimary,
-                        fontSize = 12.sp
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RemoteButtonId.entries.forEach { btn ->
-                            Button(onClick = {
-                                val existing = settings.remoteBindings.firstOrNull { it.buttonId == btn && it.pressType == RemotePressType.SINGLE }
-                                viewModel.updateRemoteBinding(
-                                    buttonId = btn,
-                                    pressType = RemotePressType.SINGLE,
-                                    action = existing?.action ?: RemoteActionType.TOGGLE_MAIN_PANEL,
-                                    customKeyCode = e.keyCode,
-                                    customScanCode = e.scanCode
-                                )
-                            }) {
-                                Text("Save as ${btn.name}")
-                            }
-                        }
+                Text("KeyCode=${e.keyCode} · ScanCode=${e.scanCode} · ${e.action} · Repeat=${e.repeatCount}", color = palette.textPrimary)
+                Text("Device=${e.deviceId} · ${e.source} · Accessibility=${e.receivedByAccessibility}", color = palette.textSecondary)
+            }
+        }
+        candidate?.let { e ->
+            item {
+                Text(lang("آخر زر قابل للتخصيص", "Last assignable key") + ": ${e.detectedButtonName} (${e.keyCode}/${e.scanCode})", color = palette.primary)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(RemoteButtonId.entries) { btn ->
+                        Button(onClick = { viewModel.calibrateButton(btn, e.keyCode, e.scanCode) }) { Text(btn.name) }
                     }
                 }
             }
         }
-
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RemotePressType.entries.forEach { type ->
+                    Button(onClick = { pressType = type; launchTarget = null }) {
+                        Text((if (pressType == type) "✓ " else "") + when (type) {
+                            RemotePressType.SINGLE -> lang("عادي", "Single")
+                            RemotePressType.LONG -> lang("مطول", "Long")
+                            RemotePressType.DOUBLE -> lang("مزدوج", "Double")
+                        })
+                    }
+                }
+            }
+        }
         items(RemoteButtonId.entries) { btn ->
-            val current = settings.remoteBindings.firstOrNull { it.buttonId == btn && it.pressType == RemotePressType.SINGLE }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.surface)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "${btn.name} Button — KeyCode: ${current?.customKeyCode ?: "Default"} · ScanCode: ${current?.customScanCode ?: "—"} · Action: ${current?.action?.name ?: "NONE"}",
-                    color = palette.textPrimary,
-                    fontWeight = FontWeight.SemiBold
-                )
+            val current = settings.remoteBindings.firstOrNull { it.buttonId == btn && it.pressType == pressType }
+            val calibration = settings.remoteBindings.firstOrNull { it.buttonId == btn && (it.customKeyCode != null || it.customScanCode != null) }
+            Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(palette.surface).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val buttonLabel = when (btn) {
+                    RemoteButtonId.RED -> lang("الأحمر", "Red")
+                    RemoteButtonId.GREEN -> lang("الأخضر", "Green")
+                    RemoteButtonId.YELLOW -> lang("الأصفر", "Yellow")
+                    RemoteButtonId.BLUE -> lang("الأزرق", "Blue")
+                }
+                Text("$buttonLabel · ${current?.action?.name ?: "NONE"} · ${current?.targetPackage.orEmpty()}", color = palette.textPrimary)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(RemoteActionType.entries) { action ->
                         Button(onClick = {
-                            viewModel.updateRemoteBinding(
-                                buttonId = btn,
-                                pressType = RemotePressType.SINGLE,
-                                action = action,
-                                customKeyCode = current?.customKeyCode,
-                                customScanCode = current?.customScanCode
-                            )
-                        }) {
-                            Text(action.name.lowercase().replace("_", " "))
+                            if (action == RemoteActionType.LAUNCH_APP) launchTarget = btn
+                            else {
+                                launchTarget = null
+                                viewModel.updateRemoteBinding(btn, pressType, action, calibration?.customKeyCode, calibration?.customScanCode)
+                            }
+                        }) { Text(action.name.lowercase().replace("_", " ")) }
+                    }
+                }
+                if (launchTarget == btn) {
+                    Text(lang("اختر التطبيق", "Choose an app"), color = palette.textPrimary)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(apps, key = { it.packageName }) { app ->
+                            Button(onClick = {
+                                viewModel.updateRemoteBinding(btn, pressType, RemoteActionType.LAUNCH_APP,
+                                    calibration?.customKeyCode, calibration?.customScanCode, app.packageName)
+                                launchTarget = null
+                            }) { Text(app.label) }
                         }
                     }
                 }
             }
         }
-
-        if (history.isNotEmpty()) {
-            item {
-                Text("Recent Captured Events (${history.size})", color = palette.textSecondary, fontSize = 13.sp)
-            }
-        }
+        item { Text(lang("الأحداث في هذه الجلسة: ", "Events in this session: ") + history.size, color = palette.textSecondary) }
     }
 }
 
