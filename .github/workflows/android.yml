@@ -44,7 +44,10 @@ jobs:
         with:
           name: MIRA-TV-Launcher
           path: MIRA-TV-Launcher.apk
-      - name: Publish build
+      - name: APK delivery summary
+        run: echo "Signed optimized APK is available in this run’s MIRA-TV-Launcher artifact." >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish build (optional if repository token lacks release access)
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

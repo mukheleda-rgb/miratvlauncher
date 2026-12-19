@@ -1,6 +1,6 @@
-# MIRA TV Launcher 1.2.0 — implementation status
+# MIRA TV Launcher 1.2.1 — implementation status
 
-The code and CI workflow have been extended, but the physical Xiaomi TV is not accessible to the developer. CI results are authoritative for build status; do not claim a tested device installation before performing one.
+The code and CI workflow have been extended; APKs are retained as Actions artifacts even if Releases publishing is denied, but the physical Xiaomi TV is not accessible to the developer. CI results are authoritative for build status; do not claim a tested device installation before performing one.
 
 | Feature | Status / limitation |
 |---|---|

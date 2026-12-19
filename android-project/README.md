@@ -20,7 +20,7 @@
 
 1. The workflow is located in the repository root, and builds this Android subdirectory.
 2. Open the **Actions** tab and run **Build MIRA TV Launcher APK**.
-3. Download the APK published in GitHub Releases only after a green build.
+3. Download the MIRA-TV-Launcher artifact from the successful Actions run; unwrap the APK from the ZIP. GitHub Releases publishing is optional if the token has access.
 
 ## Build Locally in Android Studio
 
@@ -35,7 +35,7 @@
 - [Feature Implementation Status Table](FEATURE_STATUS.md)
 
 
-## Version 1.2.0
+## Version 1.2.1
 - Remote gesture state machine: ordinary, long and double presses; protected keys pass through; tester only logs while active. Global capture depends on Xiaomi policy.
 - Live overlay state, favorites, inputs, volume, Arabic labels, configurable controls.
 - Four app layouts, folder membership, reversible hiding, sorting and home section ordering.
