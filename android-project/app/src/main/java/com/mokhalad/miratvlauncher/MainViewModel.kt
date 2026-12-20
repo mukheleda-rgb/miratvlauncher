@@ -143,8 +143,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val current = settingsRepository.settingsFlow.first()
                 val selected = source ?: current.onlineWallpaperSource
-                val downloaded = onlineWallpapers.next(selected, current.onlineWallpaper?.title)
-                settingsRepository.update { it.copy(wallpaperMode = WallpaperMode.ONLINE, onlineWallpaperSource = selected, onlineWallpaper = downloaded) }
+                val downloaded = try {
+                    onlineWallpapers.next(selected, current.onlineWallpaper?.title)
+                } catch (c: kotlinx.coroutines.CancellationException) { throw c }
+                catch (e: Exception) {
+                    // A direct source selection stays explicit. The quick next button
+                    // can fall back to NASA if the selected open provider is unavailable.
+                    if (source != null || selected == WallpaperSource.NASA_EPIC) throw e
+                    onlineWallpapers.next(WallpaperSource.NASA_EPIC, current.onlineWallpaper?.title)
+                }
+                settingsRepository.update { it.copy(wallpaperMode = WallpaperMode.ONLINE, onlineWallpaperSource = downloaded.source, onlineWallpaper = downloaded) }
                 val updated = settingsRepository.settingsFlow.first()
                 withContext(Dispatchers.IO) {
                     onlineWallpapers.cleanUnreferenced((updated.savedOnlineWallpapers + listOfNotNull(updated.onlineWallpaper)).map { it.fileName }.toSet())

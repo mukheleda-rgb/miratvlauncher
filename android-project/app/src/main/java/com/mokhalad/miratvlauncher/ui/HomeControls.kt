@@ -187,7 +187,7 @@ fun WallpaperPopup(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vi
         WallpaperSource.entries.forEach { source ->
             Button(onClick = { viewModel.updateSettings { it.copy(onlineWallpaperSource = source) }; viewModel.refreshOnlineWallpaper(source) },
                 enabled = !loading, modifier = Modifier.fillMaxWidth()) {
-                Text((if(settings.onlineWallpaperSource == source) "✓  " else "") + when(source) { WallpaperSource.COMMONS -> "Wikimedia Commons"; WallpaperSource.OPENVERSE -> "Openverse" })
+                Text((if(settings.onlineWallpaperSource == source) "✓  " else "") + when(source) { WallpaperSource.COMMONS -> "Wikimedia Commons"; WallpaperSource.OPENVERSE -> "Openverse"; WallpaperSource.NASA_EPIC -> "NASA EPIC" })
             }
         }
         Button(onClick = { viewModel.refreshOnlineWallpaper() }, enabled = !loading) { Text(if (loading) l("جاري جلب الصورة…", "Fetching…") else l("خلفية جديدة", "Next wallpaper")) }

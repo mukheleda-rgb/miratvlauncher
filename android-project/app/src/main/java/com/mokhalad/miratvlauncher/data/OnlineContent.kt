@@ -79,6 +79,7 @@ class OnlineWallpaperRepository(private val context: Context) {
         val candidates = when (source) {
             WallpaperSource.COMMONS -> commons()
             WallpaperSource.OPENVERSE -> openverse()
+            WallpaperSource.NASA_EPIC -> nasaEpic()
         }.filter { it.title != excludedTitle }.shuffled()
         require(candidates.isNotEmpty()) { "No new licensed images found" }
         var last: Exception? = null
@@ -112,8 +113,10 @@ class OnlineWallpaperRepository(private val context: Context) {
         folder.listFiles()?.filter { it.name.startsWith("wall_") && it.name !in keep && System.currentTimeMillis() - it.lastModified() > 60_000 }?.forEach { it.delete() }
     }
     private fun commons(): List<WallpaperCandidate> {
-        val topic = listOf("mountain landscape", "ocean landscape", "forest landscape", "desert landscape", "night sky landscape", "waterfall landscape").random()
-        val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrsearch=${PublicHttp.enc("$topic filetype:bitmap")}&gsrlimit=30&prop=imageinfo&iiprop=url%7Csize%7Cmime%7Cextmetadata&iiurlwidth=1920"
+        // This real featured-landscape category is curated; unlike text search, it
+        // does not rely on the filetype search syntax or relevance ranking.
+        val category = "Category:Featured pictures of landscapes"
+        val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=categorymembers&gcmtitle=${PublicHttp.enc(category)}&gcmtype=file&gcmlimit=30&prop=imageinfo&iiprop=url%7Csize%7Cmime%7Cextmetadata&iiextmetadatafilter=LicenseShortName%7CArtist&iiurlwidth=1920"
         val pages = PublicHttp.json(url).optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
         return pages.keys().asSequence().mapNotNull { key ->
             val page = pages.optJSONObject(key) ?: return@mapNotNull null
@@ -129,6 +132,18 @@ class OnlineWallpaperRepository(private val context: Context) {
                 !thumb.startsWith("https://upload.wikimedia.org/") || info.clean("mime") !in listOf("image/jpeg", "image/png", "image/webp")) return@mapNotNull null
             WallpaperCandidate(thumb, page.clean("title").removePrefix("File:").take(180), creator, license, info.clean("descriptionurl"))
         }.toList()
+    }
+    private fun nasaEpic(): List<WallpaperCandidate> {
+        val raw = PublicHttp.bytes("https://epic.gsfc.nasa.gov/api/natural")
+        return JSONArray(raw.toString(Charsets.UTF_8)).objects().mapNotNull { row ->
+            val image = row.clean("image")
+            val timestamp = row.clean("date")
+            val day = timestamp.take(10)
+            if (!image.matches(Regex("epic_[A-Za-z0-9_]+")) || !day.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}"))) return@mapNotNull null
+            val path = day.replace('-', '/')
+            WallpaperCandidate("https://epic.gsfc.nasa.gov/archive/natural/$path/jpg/$image.jpg",
+                "Earth · ${timestamp.take(16)}", "NASA DSCOVR EPIC", "NASA media usage guidelines", "https://epic.gsfc.nasa.gov/")
+        }
     }
     private fun openverse(): List<WallpaperCandidate> {
         val topic = listOf("landscape", "mountains", "desert", "forest", "ocean", "night sky").random()

@@ -15,7 +15,7 @@ enum class OperationMode {
 @Serializable
 enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING, ONLINE }
 
-@Serializable enum class WallpaperSource { COMMONS, OPENVERSE }
+@Serializable enum class WallpaperSource { COMMONS, OPENVERSE, NASA_EPIC }
 @Serializable enum class HomeWidget { MATCHES, PRAYER, NEWS, WEATHER, DEVICE, DATE }
 @Serializable enum class WidgetSide { START, END }
 @Serializable enum class NewsSource { BBC_ARABIC, BBC_ENGLISH }
