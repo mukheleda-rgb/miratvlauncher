@@ -209,6 +209,19 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
             if(settings.appTileStyle==AppTileStyle.CARD) Toggle(l("خلفية بطاقة التطبيق","App card background"),settings.showAppCardBackground){update{it.copy(showAppCardBackground=!it.showAppCardBackground)}}
             Choices(AppFocusShape.entries,settings.appFocusShape,{if(it==AppFocusShape.ROUND) l("مؤشر دائري","Round focus") else l("مؤشر مربع","Square focus")}){ shape->update{it.copy(appFocusShape=shape)} }
             Toggle(l("قنوات التطبيقات المتاحة","Available app channels"),settings.showAppChannels){toggleChannels()}
+            if(settings.showAppChannels){
+                Toggle(l("تظليل بطاقات القنوات","Channel card background"),settings.showChannelCardBackground){
+                    update{it.copy(showChannelCardBackground=!it.showChannelCardBackground)}
+                }
+                if(settings.showChannelCardBackground){
+                    NumberControl(l("درجة تظليل القنوات %","Channel background opacity %"),((settings.channelCardOpacity?:settings.cardOpacity)*100).roundToInt(),0..100,5){ n ->
+                        update{it.copy(channelCardOpacity=n/100f)}
+                    }
+                    if(settings.channelCardOpacity!=null) Button(onClick={update{it.copy(channelCardOpacity=null)}}){
+                        Text(l("استخدام شفافية البطاقات العامة","Use global card opacity"))
+                    }
+                }
+            }
             Text(l("تعرض القنوات التي تسمح التطبيقات والنظام بقراءتها فقط.","Only channels published and readable through the TV system are shown."),fontSize=12.sp,color=palette.textSecondary)
             NumberControl(l("استدارة", "Corner radius"), settings.cardCornerRadiusDp.toInt(), 0..32, 2) { n -> update { it.copy(cardCornerRadiusDp = n.toFloat()) } }
             NumberControl(l("التباعد", "Spacing"), settings.itemSpacingDp.toInt(), 4..28, 2) { n -> update { it.copy(itemSpacingDp = n.toFloat()) } }

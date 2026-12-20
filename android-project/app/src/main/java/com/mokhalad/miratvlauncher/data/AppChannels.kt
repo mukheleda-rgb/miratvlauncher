@@ -9,6 +9,28 @@ import kotlinx.coroutines.withContext
 data class AppChannelProgram(val title:String,val image:String,val url:String)
 data class AppChannel(val id:Long,val name:String,val owner:String,val programs:List<AppChannelProgram>)
 
+/** Channels are attached only to their installed, visible owner, never to another app. */
+internal fun channelsByVisibleApp(
+    channels: List<AppChannel>,
+    appPackages: Set<String>
+): Map<String, List<AppChannel>> = channels
+    .filter { it.owner in appPackages && it.programs.isNotEmpty() }
+    .groupBy { it.owner }
+
+internal data class ChannelProgramEntry(
+    val key: String,
+    val channel: AppChannel,
+    val program: AppChannelProgram
+)
+
+internal fun channelProgramEntries(channels: List<AppChannel>): List<ChannelProgramEntry> =
+    channels.flatMap { channel ->
+        channel.programs.mapIndexed { index, program ->
+            ChannelProgramEntry("${channel.id}:$index", channel, program)
+        }
+    }
+
+
 /** Read only what the OEM TV provider makes visible to this unprivileged launcher. */
 object AppChannels {
     suspend fun load(context:Context):List<AppChannel> = withContext(Dispatchers.IO) {

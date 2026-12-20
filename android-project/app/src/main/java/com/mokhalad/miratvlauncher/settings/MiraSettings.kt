@@ -123,6 +123,9 @@ data class MiraSettings(
     val showAppCardBackground: Boolean = true,
     val appFocusShape: AppFocusShape = AppFocusShape.SQUARE,
     val showAppChannels: Boolean = false,
+    val showChannelCardBackground: Boolean = true,
+    // Null inherits the existing global card opacity until the user customizes channels.
+    val channelCardOpacity: Float? = null,
     val clock24Hour: Boolean = true,
     val gridColumns: Int = 5,
     val cardHeightDp: Float = 128f,
@@ -251,6 +254,7 @@ fun MiraSettings.sanitized(): MiraSettings {
         bodyFontScale = safe(bodyFontScale, .85f, 1.3f, 1f),
         cardCornerRadiusDp = safe(cardCornerRadiusDp, 0f, 32f, 18f),
         cardOpacity = safe(cardOpacity, 0f, 1f, .88f),
+        channelCardOpacity = channelCardOpacity?.let { if (it.isFinite()) it.coerceIn(0f, 1f) else null },
         buttonOpacity = safe(buttonOpacity, 0f, 1f, .84f),
         onlineWallpaperSource = onlineWallpaperSource.takeIf { it in WallpaperSource.direct } ?: WallpaperSource.BING,
         showWeatherCard = version < 2 || showWeatherCard || HomeWidget.WEATHER in visibleWidgets,

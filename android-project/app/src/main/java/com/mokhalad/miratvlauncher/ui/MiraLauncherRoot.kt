@@ -18,6 +18,9 @@ import com.mokhalad.miratvlauncher.data.displayName
 import com.mokhalad.miratvlauncher.data.supportsAutomatic
 import com.mokhalad.miratvlauncher.data.AppChannels
 import com.mokhalad.miratvlauncher.data.AppChannel
+import com.mokhalad.miratvlauncher.data.ChannelProgramEntry
+import com.mokhalad.miratvlauncher.data.channelProgramEntries
+import com.mokhalad.miratvlauncher.data.channelsByVisibleApp
 import coil.compose.AsyncImage
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
@@ -428,8 +431,19 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
         val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
         val context=LocalContext.current
         val channels by produceState<List<AppChannel>?>(null,settings.showAppChannels,apps.map{it.packageName}){
-            value=if(settings.showAppChannels) runCatching{AppChannels.load(context)}.getOrDefault(emptyList()) else emptyList()
+            value=if(settings.showAppChannels) {
+                value=null
+                runCatching{AppChannels.load(context)}.getOrDefault(emptyList())
+            } else emptyList()
         }
+        val channelsByApp = remember(channels, apps, settings.showAppChannels) {
+            if(settings.showAppChannels) channelsByVisibleApp(channels.orEmpty(), apps.map{it.packageName}.toSet())
+            else emptyMap()
+        }
+        val listLayout=settings.layoutStyle==AppLayoutStyle.LIST
+        val attachBeside=listLayout && channelsByApp.isNotEmpty() && draft==null
+        val listAppWidth=(maxWidth.value*.38f).coerceIn(124f,300f).coerceAtMost(maxWidth.value*.55f).dp
+        val channelViewportHeight=(maxHeight.value*.52f).coerceIn(120f,340f)
         val gap=settings.itemSpacingDp.dp
         val favorites=pinnedFavorites
         val recent=apps.filter{it.lastUsedTime>0}.sortedByDescending{it.lastUsedTime}.take(8)
@@ -474,12 +488,22 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
                             }
                             val appDraft=draft?.takeIf{it.section=="apps"}
                             if(rowLayout)item(key="all-apps-row",span={GridItemSpan(maxLineSpan)}){
-                                HomeAppRow("",apps,settings,palette,viewModel,{onOpenContext(it,"apps")},appDraft,onDraftChange,onConfirm)
+                                HomeAppRow("",apps,settings,palette,viewModel,{onOpenContext(it,"apps")},appDraft,onDraftChange,onConfirm,
+                                    channelsByApp=if(draft==null)channelsByApp else emptyMap(),channelViewportHeightDp=channelViewportHeight)
                             }else items(orderedForMove(apps,appDraft),key={"app-"+it.packageName}){app->
                                 Box(Modifier.animateItem().fillMaxWidth().zIndex(if(appDraft?.selectedId==app.packageName)2f else 0f),contentAlignment=Alignment.Center){
-                                    TvAppCard(app,settings,palette,viewModel,{onOpenContext(it,"apps")},
-                                        if(settings.layoutStyle==AppLayoutStyle.LIST)Modifier.fillMaxWidth() else Modifier.width(tileWidth(settings).dp),
-                                        listStyle=settings.layoutStyle==AppLayoutStyle.LIST,draft=appDraft,onDraftChange=onDraftChange,onConfirm=onConfirm)
+                                    if(attachBeside){
+                                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(gap)){
+                                            TvAppCard(app,settings,palette,viewModel,{onOpenContext(it,"apps")},
+                                                Modifier.width(listAppWidth),listStyle=true,draft=appDraft,onDraftChange=onDraftChange,onConfirm=onConfirm)
+                                            val owned=channelsByApp[app.packageName].orEmpty()
+                                            if(owned.isNotEmpty()) AppChannelStrip(owned,settings,palette,viewModel,Modifier.weight(1f))
+                                        }
+                                    }else{
+                                        TvAppCard(app,settings,palette,viewModel,{onOpenContext(it,"apps")},
+                                            if(listLayout)Modifier.fillMaxWidth() else Modifier.width(tileWidth(settings).dp),
+                                            listStyle=listLayout,draft=appDraft,onDraftChange=onDraftChange,onConfirm=onConfirm)
+                                    }
                                 }
                             }
                             if(apps.isEmpty())item(span={GridItemSpan(maxLineSpan)}){Text(if(ar)"لا توجد تطبيقات مطابقة" else "No matching apps",color=palette.textSecondary)}
@@ -492,27 +516,20 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
                         }
                     }
                 }
-                if(settings.showAppChannels){
-                    val visible=channels.orEmpty().filter{channel->apps.any{it.packageName==channel.owner}}
-                    if(visible.isEmpty())item(span={GridItemSpan(maxLineSpan)}){
-                        Text(if(channels==null){if(ar)"تحميل قنوات التطبيقات…" else "Loading app channels…"}else{if(ar)"لا توجد قنوات يتيحها نظام التلفاز لهذا اللانشر" else "No channels exposed to this launcher"},color=palette.textSecondary,fontSize=12.sp)
+                // The grid retains horizontal channel rows. List and single-row layouts attach
+                // channels to their owner above, so never duplicate them here.
+                if(settings.showAppChannels && "apps" in sections && draft==null){
+                    if(channelsByApp.isEmpty())item(key="channel-status",span={GridItemSpan(maxLineSpan)}){
+                        Text(if(channels==null){if(ar)"تحميل قنوات التطبيقات…" else "Loading app channels…"}else{if(ar)"لا توجد قنوات متاحة للتطبيقات المعروضة" else "No channels exposed for the displayed apps"},color=palette.textSecondary,fontSize=12.sp)
                     }
-                    visible.forEach{channel->item(key="channel-"+channel.id,span={GridItemSpan(maxLineSpan)}){
-                        Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-                            Text(channel.name,color=palette.textPrimary,fontSize=16.sp)
-                            LazyRow(horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                                items(channel.programs){program->
-                                    Surface(onClick={if(!AppChannels.open(context,channel.owner,program))viewModel.appRepository.launchApp(channel.owner)},modifier=Modifier.width(180.dp),
-                                        colors=ClickableSurfaceDefaults.colors(containerColor=palette.surface.copy(alpha=settings.cardOpacity),focusedContainerColor=palette.surfaceElevated)){
-                                        Column(Modifier.padding(8.dp)){
-                                            if(program.image.isNotBlank())AsyncImage(model=program.image,contentDescription=null,modifier=Modifier.fillMaxWidth().height(90.dp),contentScale=ContentScale.Crop)
-                                            Text(program.title,maxLines=2,overflow=TextOverflow.Ellipsis,color=palette.textPrimary,fontSize=12.sp)
-                                        }
-                                    }
-                                }
+                    if(!listLayout&&!rowLayout){
+                        channelsByApp.values.flatten().forEach{channel->item(key="channel-"+channel.id,span={GridItemSpan(maxLineSpan)}){
+                            Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+                                Text(channel.name,color=palette.textPrimary,fontSize=16.sp)
+                                AppChannelStrip(listOf(channel),settings,palette,viewModel,Modifier.fillMaxWidth(),showChannelName=false)
                             }
-                        }
-                    }}
+                        }}
+                    }
                 }
             }
         }
@@ -522,7 +539,8 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun HomeAppRow(title:String,apps:List<InstalledTvApp>,settings:MiraSettings,palette:MiraPalette,viewModel:MainViewModel,onContext:(InstalledTvApp)->Unit,
-                       draft:InlineMove?=null,onDraftChange:(InlineMove)->Unit={},onConfirm:()->Unit={}){
+                       draft:InlineMove?=null,onDraftChange:(InlineMove)->Unit={},onConfirm:()->Unit={},
+                       channelsByApp:Map<String,List<AppChannel>> = emptyMap(),channelViewportHeightDp:Float=220f){
     val state=rememberLazyListState()
     LaunchedEffect(draft?.index){
         if(draft!=null&&draft.index>=0&&state.layoutInfo.visibleItemsInfo.none{it.index==draft.index})state.scrollToItem(draft.index)
@@ -531,9 +549,74 @@ private fun HomeAppRow(title:String,apps:List<InstalledTvApp>,settings:MiraSetti
         if(title.isNotBlank())Text(title,color=palette.textPrimary,fontSize=16.sp,fontWeight=FontWeight.SemiBold)
         LazyRow(state=state,horizontalArrangement=Arrangement.spacedBy(settings.itemSpacingDp.dp),contentPadding=PaddingValues(horizontal=7.dp,vertical=7.dp)){
             items(orderedForMove(apps,draft),key={it.packageName}){app->
-                TvAppCard(app,settings,palette,viewModel,onContext,Modifier.animateItem().zIndex(if(draft?.selectedId==app.packageName)2f else 0f).width(tileWidth(settings).dp),
+                val owned=channelsByApp[app.packageName].orEmpty()
+                val placement=Modifier.animateItem().zIndex(if(draft?.selectedId==app.packageName)2f else 0f).width(tileWidth(settings).dp)
+                if(owned.isNotEmpty()&&draft==null){
+                    Column(placement,verticalArrangement=Arrangement.spacedBy(8.dp)){
+                        TvAppCard(app,settings,palette,viewModel,onContext,Modifier.fillMaxWidth(),
+                            draft=draft,onDraftChange=onDraftChange,onConfirm=onConfirm)
+                        AppChannelColumn(owned,settings,palette,viewModel,channelViewportHeightDp)
+                    }
+                }else TvAppCard(app,settings,palette,viewModel,onContext,placement,
                     draft=draft,onDraftChange=onDraftChange,onConfirm=onConfirm)
             }
+        }
+    }
+}
+
+/** A horizontal, independently scrollable strip in the owning app's list row. */
+@Composable
+private fun AppChannelStrip(channels:List<AppChannel>,settings:MiraSettings,palette:MiraPalette,
+                            viewModel:MainViewModel,modifier:Modifier=Modifier,showChannelName:Boolean=true){
+    val entries=remember(channels){channelProgramEntries(channels)}
+    LazyRow(modifier=modifier,horizontalArrangement=Arrangement.spacedBy(10.dp),
+        contentPadding=PaddingValues(horizontal=6.dp,vertical=6.dp)){
+        items(entries,key={it.key}){entry->
+            ChannelProgramCard(entry,settings,palette,viewModel,Modifier.width(164.dp),showChannelName)
+        }
+    }
+}
+
+/** Finite height is essential: this column is inside the horizontally scrolling app row,
+ * itself hosted by a vertical lazy grid. Each owner keeps its own vertical scroll state. */
+@Composable
+private fun AppChannelColumn(channels:List<AppChannel>,settings:MiraSettings,palette:MiraPalette,
+                             viewModel:MainViewModel,viewportHeightDp:Float){
+    val entries=remember(channels){channelProgramEntries(channels)}
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max=viewportHeightDp.dp),
+        verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(6.dp)){
+        items(entries,key={it.key}){entry->
+            ChannelProgramCard(entry,settings,palette,viewModel,Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun ChannelProgramCard(entry:ChannelProgramEntry,settings:MiraSettings,palette:MiraPalette,
+                               viewModel:MainViewModel,modifier:Modifier=Modifier,showChannelName:Boolean=true){
+    val context=LocalContext.current
+    val channel=entry.channel
+    val program=entry.program
+    val alpha=settings.channelCardOpacity?:settings.cardOpacity
+    val showBackground=settings.showChannelCardBackground
+    val shape=RoundedCornerShape(settings.cardCornerRadiusDp.dp)
+    val focusShape=if(settings.appFocusShape==AppFocusShape.ROUND)RoundedCornerShape(50)else RoundedCornerShape(0.dp)
+    val open:()->Unit={
+        if(!AppChannels.open(context,channel.owner,program))viewModel.appRepository.launchApp(channel.owner)
+    }
+    Surface(onClick=open,modifier=modifier,
+        colors=ClickableSurfaceDefaults.colors(
+            containerColor=if(showBackground)palette.surface.copy(alpha=alpha)else Color.Transparent,
+            focusedContainerColor=if(showBackground)palette.surfaceElevated.copy(alpha=alpha)else Color.Transparent),
+        shape=ClickableSurfaceDefaults.shape(shape),
+        border=ClickableSurfaceDefaults.border(focusedBorder=Border(BorderStroke(2.dp,palette.focusBorder),shape=focusShape)),
+        scale=ClickableSurfaceDefaults.scale(focusedScale=1.04f)){
+        Column(Modifier.fillMaxWidth().padding(6.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+            if(program.image.isNotBlank())AsyncImage(model=program.image,contentDescription=null,
+                modifier=Modifier.fillMaxWidth().heightIn(max=100.dp).aspectRatio(16f/9f).clip(RoundedCornerShape(6.dp)),
+                contentScale=ContentScale.Crop)
+            if(showChannelName)Text(channel.name,color=palette.textSecondary,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text(program.title,maxLines=2,overflow=TextOverflow.Ellipsis,color=palette.textPrimary,fontSize=12.sp)
         }
     }
 }
@@ -644,9 +727,12 @@ private fun AppTileContent(app:InstalledTvApp,settings:MiraSettings,palette:Mira
         }
     }
     if(listStyle){
-        Row(Modifier.fillMaxSize().padding(7.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-            Artwork(if(iconStyle)Modifier.size(settings.appIconSizeDp.dp)else Modifier.width((settings.cardWidthDp*.75f).dp).fillMaxHeight())
-            Labels(Modifier.weight(1f))
+        BoxWithConstraints(Modifier.fillMaxSize().padding(7.dp)){
+            val artWidth=if(iconStyle) minOf(settings.appIconSizeDp.dp,maxWidth*.42f) else minOf((settings.cardWidthDp*.75f).dp,maxWidth*.42f)
+            Row(Modifier.fillMaxSize(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Artwork(if(iconStyle)Modifier.size(artWidth)else Modifier.width(artWidth).fillMaxHeight())
+                Labels(Modifier.weight(1f))
+            }
         }
     }else Column(Modifier.fillMaxSize().padding(7.dp),horizontalAlignment=Alignment.CenterHorizontally){
         Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){
