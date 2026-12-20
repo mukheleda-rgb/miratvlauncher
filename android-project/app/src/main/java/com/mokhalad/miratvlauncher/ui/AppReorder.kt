@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
-import androidx.tv.material3.Button
 import androidx.tv.material3.Text
 import com.mokhalad.miratvlauncher.MainViewModel
 import com.mokhalad.miratvlauncher.apps.InstalledTvApp
@@ -120,7 +119,7 @@ fun ReorderAppsDialog(apps: List<InstalledTvApp>, selectedId: String, settings:M
                             Box(Modifier.animateItem().zIndex(if(active)1f else 0f).fillMaxWidth()
                                 .height(if(settings.layoutStyle==AppLayoutStyle.LIST)60.dp else if(settings.layoutStyle==AppLayoutStyle.GRID)94.dp else settings.cardHeightDp.dp)
                                 .graphicsLayer{scaleX=scale;scaleY=scale;this.alpha=alpha}
-                                .background(palette.surface.copy(alpha=settings.cardOpacity),shape)
+                                .background(if(settings.showAppCardBackground) palette.surface.copy(alpha=settings.cardOpacity) else androidx.compose.ui.graphics.Color.Transparent,shape)
                                 .border(if(active)3.dp else 1.dp,if(active)palette.primary else palette.surfaceElevated,shape)
                                 .clickable{if(!active)order=moveItem(order,order.indexOf(selectedId),order.indexOf(id))}){
                                 AppTileContent(app,settings,palette,viewModel,settings.layoutStyle==AppLayoutStyle.GRID,settings.layoutStyle==AppLayoutStyle.LIST)

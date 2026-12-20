@@ -14,10 +14,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.mokhalad.miratvlauncher.data.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,7 +37,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Border
-import androidx.tv.material3.Button
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
@@ -75,17 +78,33 @@ fun Modifier.remoteReleaseClick(onClick: () -> Unit, onLongClick: () -> Unit): M
         }
 }
 
+val LocalButtonOpacity = compositionLocalOf { .84f }
+
+@Composable
+internal fun Button(onClick:()->Unit,modifier:Modifier=Modifier,enabled:Boolean=true,content:@Composable RowScope.()->Unit){
+    val opacity=LocalButtonOpacity.current
+    val colors=androidx.tv.material3.MaterialTheme.colorScheme
+    androidx.tv.material3.Button(onClick=onClick,modifier=modifier,enabled=enabled,
+        colors=androidx.tv.material3.ButtonDefaults.colors(
+            containerColor=colors.surfaceVariant.copy(alpha=opacity),
+            contentColor=colors.onSurfaceVariant,
+            focusedContainerColor=colors.primary.copy(alpha=opacity.coerceAtLeast(.2f)),
+            focusedContentColor=colors.onPrimary),
+        border=androidx.tv.material3.ButtonDefaults.border(focusedBorder=Border(BorderStroke(2.dp,colors.primary))),
+        content=content)
+}
+
 @Composable
 fun TvIconAction(icon: ImageVector, label: String, palette: MiraPalette, onClick: () -> Unit,
                  modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null,
                  tint: androidx.compose.ui.graphics.Color = palette.textPrimary) {
     val input = if (onLongClick != null) modifier.remoteReleaseClick(onClick, onLongClick) else modifier
     Surface(onClick = onClick, onLongClick = onLongClick,
-        modifier = input.size(48.dp),
-        colors = ClickableSurfaceDefaults.colors(containerColor = palette.surface.copy(alpha=.84f), focusedContainerColor = palette.surfaceElevated),
-        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, palette.focusBorder), shape = RoundedCornerShape(14.dp))),
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp))) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(icon, label, tint = tint, modifier = Modifier.size(25.dp)) }
+        modifier = input.size(40.dp),
+        colors = ClickableSurfaceDefaults.colors(containerColor = palette.surface.copy(alpha=LocalButtonOpacity.current), focusedContainerColor = palette.surfaceElevated.copy(alpha = LocalButtonOpacity.current.coerceAtLeast(.12f))),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, palette.focusBorder), shape = CircleShape)),
+        shape = ClickableSurfaceDefaults.shape(CircleShape)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(icon, label, tint = tint, modifier = Modifier.size(21.dp)) }
     }
 }
 
@@ -151,15 +170,15 @@ fun layoutLabel(style: AppLayoutStyle, ar: Boolean) = when (style) {
     AppLayoutStyle.CARDS -> if (ar) "بطاقات" else "Cards"
     AppLayoutStyle.GRID -> if (ar) "شبكة" else "Grid"
     AppLayoutStyle.LIST -> if (ar) "قائمة" else "List"
-    AppLayoutStyle.HORIZONTAL_ROWS -> if (ar) "صفوف" else "Rows"
+    AppLayoutStyle.HORIZONTAL_ROWS -> if (ar) "صف أفقي" else "Horizontal row"
 }
 
 @Composable
 fun LayoutChooser(settings: MiraSettings, palette: MiraPalette, ar: Boolean, viewModel: MainViewModel, onDismiss: () -> Unit) {
     FloatingMenu(if (ar) "طريقة العرض" else "App layout", palette, ar, onDismiss) {
-        listOf(AppLayoutStyle.CARDS, AppLayoutStyle.GRID, AppLayoutStyle.LIST).forEach { style ->
+        AppLayoutStyle.entries.forEach { style ->
             Button(onClick = { viewModel.updateSettings { it.copy(layoutStyle = style) }; onDismiss() }, modifier = Modifier.fillMaxWidth()) {
-                Icon(when(style) { AppLayoutStyle.CARDS -> Icons.Default.Dashboard; AppLayoutStyle.LIST -> Icons.Default.ViewList; else -> Icons.Default.GridView }, null)
+                Icon(when(style) { AppLayoutStyle.CARDS -> Icons.Default.Dashboard; AppLayoutStyle.LIST -> Icons.Default.ViewList; AppLayoutStyle.HORIZONTAL_ROWS -> Icons.Default.ViewStream; else -> Icons.Default.GridView }, null)
                 Spacer(Modifier.width(12.dp)); Text(layoutLabel(style, ar), Modifier.weight(1f))
                 if (settings.layoutStyle == style) Icon(Icons.Default.Check, null)
             }
@@ -174,6 +193,13 @@ fun WallpaperPopup(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vi
     val loading by viewModel.wallpaperLoading.collectAsStateWithLifecycle()
     var message by remember { mutableStateOf("") }
     var exportAsset by remember { mutableStateOf<OnlineWallpaper?>(null) }
+    var chosen by remember(settings.onlineWallpaperSource){mutableStateOf(settings.onlineWallpaperSource)}
+    var key by remember(chosen){mutableStateOf(viewModel.onlineWallpapers.apiKey(chosen))}
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){ uri->
+        if(uri!=null)viewModel.importProviderImage(uri,chosen)
+    }
+    fun pick(){runCatching{picker.launch("image/*")}.onFailure{message=if(ar)"لا يوجد منتقي صور على هذا الجهاز" else "No image picker available"}}
+
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) { uri ->
         val file = viewModel.onlineWallpapers.file(exportAsset)
         if (uri != null && file != null) scope.launch {
@@ -184,20 +210,25 @@ fun WallpaperPopup(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vi
     fun l(a: String, e: String) = if (ar) a else e
     FloatingMenu(l("الخلفيات المتجددة", "Online wallpapers"), palette, ar, onDismiss) {
         Text(l("المصدر", "Source"), color = palette.primary)
-        WallpaperSource.entries.forEach { source ->
-            Button(onClick = { viewModel.updateSettings { it.copy(onlineWallpaperSource = source) }; viewModel.refreshOnlineWallpaper(source) },
+        WallpaperSource.available.forEach { source ->
+            Button(onClick = { chosen=source;viewModel.updateSettings { it.copy(onlineWallpaperSource = source,onlineWallpaperIntervalMinutes=if(source.supportsAutomatic())it.onlineWallpaperIntervalMinutes else 0) } },
                 enabled = !loading, modifier = Modifier.fillMaxWidth()) {
-                Text((if(settings.onlineWallpaperSource == source) "✓  " else "") + when(source) { WallpaperSource.COMMONS -> "Wikimedia Commons"; WallpaperSource.OPENVERSE -> "Openverse"; WallpaperSource.NASA_EPIC -> "NASA EPIC" })
+                Text((if(chosen == source) "✓  " else "") + source.displayName())
             }
         }
-        Button(onClick = { viewModel.refreshOnlineWallpaper() }, enabled = !loading) { Text(if (loading) l("جاري جلب الصورة…", "Fetching…") else l("خلفية جديدة", "Next wallpaper")) }
-        Text(l("التغيير التلقائي أثناء فتح اللانشر", "Auto refresh while launcher is open"), color = palette.primary)
-        listOf(0,15,30,60,180,720,1440).chunked(3).forEach { group ->
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) { group.forEach { minutes ->
-                Button(onClick = { viewModel.updateSettings { it.copy(onlineWallpaperIntervalMinutes = minutes) } }) {
-                    Text((if(settings.onlineWallpaperIntervalMinutes == minutes) "✓ " else "") + if(minutes == 0) l("يدوي", "Manual") else if(minutes >= 60) "${minutes/60}h" else "${minutes}m")
-                }
-            } }
+        if(chosen==WallpaperSource.PIXABAY||chosen==WallpaperSource.PEXELS){
+            OutlinedTextField(key,{key=it.take(250)},label={Text("API key")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
+            Button(onClick={viewModel.onlineWallpapers.setApiKey(chosen,key);message=l("تم حفظ المفتاح محلياً","Key saved locally")}){Text(l("حفظ المفتاح","Save key"))}
+            Button(onClick={if(!openWeb(context,if(chosen==WallpaperSource.PIXABAY)"https://pixabay.com/api/docs/" else "https://www.pexels.com/api/"))message=l("لا يوجد متصفح","No browser")}){Text(l("الحصول على مفتاح API","Get API key"))}
+        }
+        if(chosen.supportsAutomatic()){
+            Button(onClick={viewModel.refreshOnlineWallpaper(chosen)},enabled=!loading){Text(if(loading)l("جاري جلب الصورة…","Fetching…")else l("خلفية جديدة","Next wallpaper"))}
+            Text(l("التغيير التلقائي أثناء فتح اللانشر؛ صفر = يدوي","Auto refresh while launcher is open; zero = manual"),color=palette.primary)
+            NumberControl(l("المدة بالدقائق","Interval in minutes"),settings.onlineWallpaperIntervalMinutes,0..1440,15){v->viewModel.updateSettings{it.copy(onlineWallpaperIntervalMinutes=v)}}
+        } else {
+            Text(if(chosen==WallpaperSource.GOOGLE_PHOTOS)l("اختر صورة من Google Photos إذا كان مزود الصور متاحاً على جهازك، أو من ملف محفوظ.","Select from Google Photos if available in the system picker, or a saved file.") else l("افتح الموقع ونزّل صورة مسموحاً باستخدامها ثم اخترها من ملفات الجهاز.","Open the site, download an image permitted for personal use, then import it."),fontSize=12.sp,color=palette.textSecondary)
+            Button(onClick={if(!openWeb(context,chosen.website()))message=l("لا يوجد متصفح؛ انقل الصورة إلى التلفاز أولاً","No browser; transfer a photo to the TV first")}){Text(l("فتح المصدر","Open source"))}
+            Button(onClick={pick()},enabled=!loading){Text(l("اختيار واستيراد صورة","Select and import image"))}
         }
         NumberControl(l("تعتيم %", "Dim %"), (settings.wallpaperDimAlpha * 100).toInt(), 0..90, 5) { v -> viewModel.updateSettings { it.copy(wallpaperDimAlpha = v/100f) } }
         NumberControl(l("ضبابية", "Blur"), settings.wallpaperBlurDp.toInt(), 0..24, 2) { v -> viewModel.updateSettings { it.copy(wallpaperBlurDp = v.toFloat()) } }
@@ -207,7 +238,7 @@ fun WallpaperPopup(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vi
             Button(onClick = { viewModel.saveCurrentWallpaper() }, enabled = settings.savedOnlineWallpapers.none { it.fileName == asset.fileName }) { Text(l("حفظ في الخلفيات المحفوظة", "Save wallpaper")) }
             // Export only open-license images with source details shown to the user.
             if (asset.page.startsWith("https://")) Button(onClick = { openWeb(context, asset.page) }) { Text(l("صفحة الصورة والترخيص", "Image source & license")) }
-            Button(onClick = { exportAsset = asset; runCatching { export.launch("MIRA-wallpaper.jpg") }.onFailure { message = l("لا يوجد منتقي ملفات", "No file picker") } }) { Text(l("تصدير الصورة", "Export image")) }
+            if(asset.source !in setOf(WallpaperSource.PEXELS, WallpaperSource.PIXABAY)) Button(onClick = { exportAsset = asset; runCatching { export.launch("MIRA-wallpaper.jpg") }.onFailure { message = l("لا يوجد منتقي ملفات", "No file picker") } }) { Text(l("تصدير الصورة", "Export image")) }
         }
         Text(l("المحفوظات", "Saved wallpapers") + " (${settings.savedOnlineWallpapers.size})", color = palette.primary)
         settings.savedOnlineWallpapers.forEach { asset ->

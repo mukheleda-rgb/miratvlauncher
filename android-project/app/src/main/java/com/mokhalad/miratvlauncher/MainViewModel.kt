@@ -143,15 +143,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val current = settingsRepository.settingsFlow.first()
                 val selected = source ?: current.onlineWallpaperSource
-                val downloaded = try {
-                    onlineWallpapers.next(selected, current.onlineWallpaper?.title)
-                } catch (c: kotlinx.coroutines.CancellationException) { throw c }
-                catch (e: Exception) {
-                    // A direct source selection stays explicit. The quick next button
-                    // can fall back to NASA if the selected open provider is unavailable.
-                    if (source != null || selected == WallpaperSource.NASA_EPIC) throw e
-                    onlineWallpapers.next(WallpaperSource.NASA_EPIC, current.onlineWallpaper?.title)
-                }
+                val downloaded = onlineWallpapers.next(selected, current.onlineWallpaper?.title)
                 settingsRepository.update { it.copy(wallpaperMode = WallpaperMode.ONLINE, onlineWallpaperSource = downloaded.source, onlineWallpaper = downloaded) }
                 val updated = settingsRepository.settingsFlow.first()
                 withContext(Dispatchers.IO) {
@@ -161,6 +153,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             catch (e: Exception) {
                 _statusMessage.value = if (settings.value.languageCode == "ar") "تعذر جلب خلفية جديدة. بقيت الخلفية الحالية." else "Couldn't fetch a new wallpaper. Current wallpaper retained."
             } finally { _wallpaperLoading.value = false }
+        }
+    }
+
+    fun importProviderImage(uri: android.net.Uri, source: WallpaperSource) {
+        if (wallpaperJob?.isActive == true) return
+        wallpaperJob=viewModelScope.launch {
+            _wallpaperLoading.value=true
+            try {
+                val asset=onlineWallpapers.importImage(uri,source)
+                settingsRepository.update{it.copy(wallpaperMode=WallpaperMode.ONLINE,onlineWallpaperSource=source,onlineWallpaper=asset,onlineWallpaperIntervalMinutes=0)}
+                val updated=settingsRepository.settingsFlow.first()
+                withContext(Dispatchers.IO){onlineWallpapers.cleanUnreferenced((updated.savedOnlineWallpapers+listOf(asset)).map{it.fileName}.toSet())}
+            } catch(c:kotlinx.coroutines.CancellationException){throw c}
+            catch(e:Exception){_statusMessage.value=if(settings.value.languageCode=="ar")"تعذر استيراد الصورة" else "Could not import image"}
+            finally{_wallpaperLoading.value=false}
         }
     }
 

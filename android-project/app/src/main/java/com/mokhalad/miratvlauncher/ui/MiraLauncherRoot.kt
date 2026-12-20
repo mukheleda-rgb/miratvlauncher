@@ -2,6 +2,7 @@ package com.mokhalad.miratvlauncher.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -9,7 +10,13 @@ import androidx.compose.material3.Icon
 import com.mokhalad.miratvlauncher.settings.HomeWidget
 import com.mokhalad.miratvlauncher.settings.WidgetSide
 import com.mokhalad.miratvlauncher.settings.WallpaperMode
+import com.mokhalad.miratvlauncher.data.supportsAutomatic
+import com.mokhalad.miratvlauncher.data.AppChannels
+import com.mokhalad.miratvlauncher.data.AppChannel
+import coil.compose.AsyncImage
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.widthIn
@@ -69,7 +76,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Border
-import androidx.tv.material3.Button
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
@@ -138,18 +144,18 @@ fun MiraLauncherRoot(
     LaunchedEffect(settings.operationMode) {
         if (settings.operationMode == com.mokhalad.miratvlauncher.settings.OperationMode.OVERLAY_ONLY) currentDest = MiraNavDestination.SETTINGS
     }
-    LaunchedEffect(ar) {
+    LaunchedEffect(ar, settings.clock24Hour) {
         while (true) {
             val locale = if (ar) Locale("ar") else Locale.ENGLISH
             val now = Date()
-            clockText = SimpleDateFormat("HH:mm", locale).format(now)
+            clockText = SimpleDateFormat(if(settings.clock24Hour) "HH:mm" else "hh:mm a", locale).format(now)
             dateText = SimpleDateFormat("EEEE, d MMM", locale).format(now)
             delay(15_000L)
         }
     }
     LaunchedEffect(settings.wallpaperMode, settings.onlineWallpaperIntervalMinutes, settings.onlineWallpaperSource, settings.onlineWallpaper?.capturedAt) {
         val interval = settings.onlineWallpaperIntervalMinutes
-        if (settings.wallpaperMode != WallpaperMode.ONLINE || interval <= 0) return@LaunchedEffect
+        if (settings.wallpaperMode != WallpaperMode.ONLINE || interval <= 0 || !settings.onlineWallpaperSource.supportsAutomatic()) return@LaunchedEffect
         val period = interval * 60_000L
         val age = System.currentTimeMillis() - (settings.onlineWallpaper?.capturedAt ?: 0L)
         delay((period - age).coerceIn(0L,period))
@@ -158,7 +164,7 @@ fun MiraLauncherRoot(
         while (true) { delay(period); viewModel.refreshOnlineWallpaper() }
     }
     val density = LocalDensity.current
-    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale * settings.bodyFontScale.coerceIn(0.85f, 1.3f))) {
+    CompositionLocalProvider(LocalButtonOpacity provides settings.buttonOpacity, LocalDensity provides Density(density.density, density.fontScale * settings.bodyFontScale.coerceIn(0.85f, 1.3f))) {
         MiraFontTheme(settings) {
             Box(Modifier.fillMaxSize().background(palette.background)) {
                 MiraWallpaper(settings, currentDest, palette)
@@ -173,7 +179,7 @@ fun MiraLauncherRoot(
                                 TvIconAction(Icons.Default.Home, if (ar) "الرئيسية" else "Home", palette, { currentDest = MiraNavDestination.HOME })
                             TvIconAction(Icons.Default.Wallpaper,
                                 if (loadingWallpaper) (if(ar) "جاري تحميل خلفية" else "Fetching wallpaper") else (if (ar) "خلفية جديدة؛ ضغط مطول للإعدادات" else "Next wallpaper; long press for options"),
-                                palette, { if (!loadingWallpaper) viewModel.refreshOnlineWallpaper() }, onLongClick = { popup = "wallpaper" },
+                                palette, { if (!loadingWallpaper) { if(settings.onlineWallpaperSource.supportsAutomatic()) viewModel.refreshOnlineWallpaper() else popup="wallpaper" } }, onLongClick = { popup = "wallpaper" },
                                 tint = if (loadingWallpaper) palette.primary else palette.textPrimary)
                             TvIconAction(Icons.Default.SettingsInputHdmi, if(ar) "المصادر" else "Inputs", palette, { popup = "inputs" })
                             TvIconAction(Icons.Default.Settings, if(ar) "الإعدادات" else "Settings", palette, { currentDest = if (currentDest == MiraNavDestination.SETTINGS) MiraNavDestination.HOME else MiraNavDestination.SETTINGS })
@@ -183,6 +189,7 @@ fun MiraLauncherRoot(
                                     if (network.online) (if(ar) "الشبكة متصلة بالإنترنت" else "Internet connected") else (if(ar) "لا يوجد اتصال إنترنت مؤكد" else "No validated internet connection"),
                                     palette, { viewModel.systemActions.openWifiSettings() }, tint = if (network.online) Color(0xFF6DDC9B) else palette.textSecondary)
                             }
+                            if (settings.showWeatherCard) HeaderWeather(settings, ar, palette) { widgetConfig = HomeWidget.WEATHER }
                             if (settings.showClock) Column(horizontalAlignment = Alignment.End) {
                                 Text(clockText, color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                                 Text(dateText, color = palette.textSecondary, fontSize = 10.sp, maxLines = 1)
@@ -205,10 +212,14 @@ fun MiraLauncherRoot(
                             TvIconAction(Icons.Default.Close,if(ar) "إخفاء" else "Dismiss",palette,{viewModel.clearStatusMessage()})
                         }
                     }
+                    if(settings.wallpaperMode==WallpaperMode.ONLINE && settings.onlineWallpaper?.source in setOf(com.mokhalad.miratvlauncher.settings.WallpaperSource.PEXELS,com.mokhalad.miratvlauncher.settings.WallpaperSource.PIXABAY)){
+                        val asset=settings.onlineWallpaper
+                        Text("${asset?.creator.orEmpty()} · ${asset?.source?.name.orEmpty()}",color=palette.textSecondary,fontSize=10.sp)
+                    }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         when (currentDest) {
                             MiraNavDestination.HOME -> {
-                                val widgets = settings.widgetsEnabled && settings.visibleWidgets.isNotEmpty()
+                                val widgets = settings.widgetsEnabled && settings.visibleWidgets.any { it != HomeWidget.WEATHER }
                                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                     val widgetFraction = settings.widgetWidthPercent / 100f
                                     if(widgets && settings.widgetSide == WidgetSide.START)
@@ -237,6 +248,7 @@ fun MiraLauncherRoot(
         }
     }
 
+    CompositionLocalProvider(LocalButtonOpacity provides settings.buttonOpacity) {
     when(popup) {
         "inputs" -> InputPopup(inputs,palette,ar,viewModel,{popup=null},{currentDest=MiraNavDestination.INPUTS})
         "layout" -> LayoutChooser(settings,palette,ar,viewModel){popup=null}
@@ -258,6 +270,7 @@ fun MiraLauncherRoot(
         ReorderAppsDialog(visibleApps,selected.packageName,settings,palette,ar,viewModel,
             onCancel={movingApp=null},onCommit={order->viewModel.saveAppOrder(order);movingApp=null})
     }
+    }
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -266,6 +279,10 @@ private fun HomeDashboardSection(settings: MiraSettings, palette: MiraPalette, a
     ar: Boolean, viewModel: MainViewModel, onOpenContext: (InstalledTvApp)->Unit, onLayout:()->Unit, modifier: Modifier=Modifier) {
     BoxWithConstraints(modifier.fillMaxHeight()) {
         val columns = homeColumns(settings.layoutStyle, settings.gridColumns, maxWidth.value)
+        val context=LocalContext.current
+        val channels by produceState<List<AppChannel>?>(null,settings.showAppChannels,apps.map{it.packageName}){
+            value=if(settings.showAppChannels) runCatching{AppChannels.load(context)}.getOrDefault(emptyList()) else emptyList()
+        }
         val gap = settings.itemSpacingDp.coerceIn(4f,20f).dp
         val favorites = apps.filter { it.packageName in settings.favoritePackages }
         val recent = apps.filter { it.lastUsedTime > 0 }.sortedByDescending { it.lastUsedTime }.take(8)
@@ -291,7 +308,9 @@ private fun HomeDashboardSection(settings: MiraSettings, palette: MiraPalette, a
                                     if(ar)"طريقة العرض" else "App layout",palette,onLayout)
                             }
                         }
-                        items(apps,key={ "home-"+it.packageName }) { app ->
+                        if(settings.layoutStyle == AppLayoutStyle.HORIZONTAL_ROWS) item(span={GridItemSpan(maxLineSpan)}) {
+                            HomeAppRow("", apps, settings, palette, viewModel, onOpenContext)
+                        } else items(apps,key={ "home-"+it.packageName }) { app ->
                             TvAppCard(app,settings,palette,viewModel,onOpenContext,Modifier.fillMaxWidth(),
                                 compact=settings.layoutStyle==AppLayoutStyle.GRID,listStyle=settings.layoutStyle==AppLayoutStyle.LIST)
                         }
@@ -303,6 +322,28 @@ private fun HomeDashboardSection(settings: MiraSettings, palette: MiraPalette, a
                         }
                     }
                 }
+            }
+            if(settings.showAppChannels) {
+                val visible=channels.orEmpty().filter{channel->apps.any{it.packageName==channel.owner}}
+                if(visible.isEmpty())item(span={GridItemSpan(maxLineSpan)}){
+                    Text(if(channels==null){if(ar)"تحميل قنوات التطبيقات…" else "Loading app channels…"}else{if(ar)"لا توجد قنوات يتيحها نظام التلفاز لهذا اللانشر" else "No channels exposed to this launcher"},color=palette.textSecondary,fontSize=12.sp)
+                }
+                visible.forEach{channel->item(key="channel-"+channel.id,span={GridItemSpan(maxLineSpan)}){
+                    Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+                        Text(channel.name,color=palette.textPrimary,fontSize=16.sp)
+                        LazyRow(horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                            items(channel.programs){program->
+                                Surface(onClick={if(!AppChannels.open(context,channel.owner,program))viewModel.appRepository.launchApp(channel.owner)},
+                                    modifier=Modifier.width(180.dp),colors=ClickableSurfaceDefaults.colors(containerColor=palette.surface.copy(alpha=settings.cardOpacity),focusedContainerColor=palette.surfaceElevated)){
+                                    Column(Modifier.padding(8.dp)){
+                                        if(program.image.isNotBlank())AsyncImage(model=program.image,contentDescription=null,modifier=Modifier.fillMaxWidth().height(90.dp),contentScale=ContentScale.Crop)
+                                        Text(program.title,maxLines=2,overflow=TextOverflow.Ellipsis,color=palette.textPrimary,fontSize=12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }}
             }
         }
     }
@@ -318,9 +359,9 @@ fun homeColumns(style: AppLayoutStyle, preferred: Int, widthDp: Float): Int {
 @Composable
 private fun HomeAppRow(title:String, apps:List<InstalledTvApp>,settings:MiraSettings,palette:MiraPalette,viewModel:MainViewModel,onContext:(InstalledTvApp)->Unit){
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-        Text(title,color=palette.textPrimary,fontSize=16.sp,fontWeight=FontWeight.SemiBold)
+        if(title.isNotBlank()) Text(title,color=palette.textPrimary,fontSize=16.sp,fontWeight=FontWeight.SemiBold)
         LazyRow(horizontalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(horizontal=4.dp,vertical=4.dp)){
-            items(apps,key={it.packageName}){app->TvAppCard(app,settings,palette,viewModel,onContext,Modifier.width(142.dp), compact=true)}
+            items(apps,key={it.packageName}){app->TvAppCard(app,settings,palette,viewModel,onContext,Modifier.width(if(settings.layoutStyle==AppLayoutStyle.GRID) 106.dp else if(settings.layoutStyle==AppLayoutStyle.LIST) 180.dp else 196.dp), compact=settings.layoutStyle==AppLayoutStyle.GRID, listStyle=settings.layoutStyle==AppLayoutStyle.LIST)}
         }
     }
 }
@@ -396,28 +437,33 @@ internal fun TvAppCard(
     listStyle: Boolean = false
 ) {
     val radius=settings.cardCornerRadiusDp.dp
+    val shape = RoundedCornerShape(radius)
+    val focusShape = if(settings.appFocusShape == com.mokhalad.miratvlauncher.settings.AppFocusShape.ROUND) RoundedCornerShape(50) else RoundedCornerShape(0.dp)
+    val background = if(settings.showAppCardBackground) palette.surface.copy(alpha=settings.cardOpacity) else Color.Transparent
+    var focused by remember { mutableStateOf(false) }
     val launch = { viewModel.appRepository.launchApp(app.packageName); Unit }
     Surface(onClick=launch,onLongClick={onOpenContext(app)},
         modifier=cardModifier.height(if(listStyle) 60.dp else if(compact) 94.dp else settings.cardHeightDp.dp)
-            .remoteReleaseClick(launch,{onOpenContext(app)}),
-        colors=ClickableSurfaceDefaults.colors(containerColor=palette.surface.copy(alpha=settings.cardOpacity),focusedContainerColor=palette.surfaceElevated),
-        border=ClickableSurfaceDefaults.border(focusedBorder=Border(BorderStroke(3.dp,palette.focusBorder),shape=RoundedCornerShape(radius))),
-        shape=ClickableSurfaceDefaults.shape(RoundedCornerShape(radius))){
-        AppTileContent(app,settings,palette,viewModel,compact,listStyle)
+            .onFocusChanged{focused=it.hasFocus}.remoteReleaseClick(launch,{onOpenContext(app)}),
+        colors=ClickableSurfaceDefaults.colors(containerColor=background,focusedContainerColor=if(settings.showAppCardBackground) palette.surfaceElevated.copy(alpha=settings.cardOpacity) else Color.Transparent),
+        border=ClickableSurfaceDefaults.border(focusedBorder=if(!settings.showAppCardBackground&&!listStyle) Border(BorderStroke(0.dp,Color.Transparent),shape=focusShape) else Border(BorderStroke(3.dp,palette.focusBorder),shape=focusShape)),
+        shape=ClickableSurfaceDefaults.shape(shape)){
+        AppTileContent(app,settings,palette,viewModel,compact,listStyle,focused)
     }
 }
 
 @Composable
-internal fun AppTileContent(app:InstalledTvApp,settings:MiraSettings,palette:MiraPalette,viewModel:MainViewModel,compact:Boolean,listStyle:Boolean){
-    val bitmap by produceState<ImageBitmap?>(null,app.packageName,compact,listStyle){
+internal fun AppTileContent(app:InstalledTvApp,settings:MiraSettings,palette:MiraPalette,viewModel:MainViewModel,compact:Boolean,listStyle:Boolean,focused:Boolean=false){
+    val iconOnly = compact || listStyle || !settings.showAppCardBackground
+    val bitmap by produceState<ImageBitmap?>(null,app.packageName,iconOnly){
         value=withContext(Dispatchers.IO){
-            val drawable=if(compact||listStyle)viewModel.appRepository.getAppIcon(app.packageName) else viewModel.appRepository.getAppBannerOrIcon(app.packageName)
-            runCatching{drawable?.let { synchronized(it){it.toBitmap(width=if(compact||listStyle)96 else 240,height=if(compact||listStyle)96 else 135).asImageBitmap()} }}.getOrNull()
+            val drawable=if(iconOnly)viewModel.appRepository.getAppIcon(app.packageName) else viewModel.appRepository.getAppBannerOrIcon(app.packageName)
+            runCatching{drawable?.let { synchronized(it){it.toBitmap(width=if(iconOnly)96 else 240,height=if(iconOnly)96 else 135).asImageBitmap()} }}.getOrNull()
         }
     }
     if(listStyle){
         Row(Modifier.fillMaxSize().padding(horizontal=12.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-            Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(palette.surfaceElevated),contentAlignment=Alignment.Center){
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(if(settings.showAppCardBackground) palette.surfaceElevated.copy(alpha=settings.cardOpacity) else Color.Transparent),contentAlignment=Alignment.Center){
                 bitmap?.let{Image(it,app.label,contentScale=ContentScale.Fit,modifier=Modifier.fillMaxSize())}
                     ?:Text(app.label.take(2),color=palette.primary)
             }
@@ -427,8 +473,13 @@ internal fun AppTileContent(app:InstalledTvApp,settings:MiraSettings,palette:Mir
         }
     }else{
         Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.SpaceBetween){
-            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(9.dp)).background(palette.surfaceElevated),contentAlignment=Alignment.Center){
-                bitmap?.let{Image(it,app.label,contentScale=ContentScale.Fit,modifier=Modifier.fillMaxSize())}
+            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(9.dp)).background(if(settings.showAppCardBackground) palette.surfaceElevated.copy(alpha=settings.cardOpacity) else Color.Transparent),contentAlignment=Alignment.Center){
+                if(!settings.showAppCardBackground){
+                    val marker=if(settings.appFocusShape==com.mokhalad.miratvlauncher.settings.AppFocusShape.ROUND) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(0.dp)
+                    Box(Modifier.fillMaxHeight(.94f).aspectRatio(1f).then(if(focused) Modifier.border(3.dp,palette.focusBorder,marker) else Modifier).padding(5.dp),contentAlignment=Alignment.Center){
+                        bitmap?.let{Image(it,app.label,contentScale=ContentScale.Fit,modifier=Modifier.fillMaxSize())}?:Text(app.label.take(2).uppercase(),color=palette.primary)
+                    }
+                }else bitmap?.let{Image(it,app.label,contentScale=ContentScale.Fit,modifier=Modifier.fillMaxSize())}
                     ?:Text(app.label.take(2).uppercase(),color=palette.primary,fontWeight=FontWeight.Bold)
             }
             Spacer(Modifier.height(5.dp))

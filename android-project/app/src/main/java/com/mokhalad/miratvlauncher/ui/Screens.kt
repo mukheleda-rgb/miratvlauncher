@@ -33,7 +33,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.tv.material3.Button
 import androidx.tv.material3.Text
 import com.mokhalad.miratvlauncher.MainViewModel
 import com.mokhalad.miratvlauncher.device.ByteFormatter

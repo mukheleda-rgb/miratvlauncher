@@ -19,3 +19,11 @@ The code and CI workflow have been extended; APKs are retained as Actions artifa
 | Weather | Not included (requires reliable provider/location permission); no fake data |
 | Input events and overlay over every app | Requires actual TV verification; firmware or protected content may limit this |
 | Production signing | Not configured; CI debug certificate for test builds |
+
+## 1.4.0
+- Home: single horizontal app row or grid/cards/list; favorites stay in one row, adopting the selected style. Separate card/button/widget opacity; optional icon-only cards and round/square focus; compact circular header controls; 12/24-hour clock.
+- Inputs: sliders support touch and remote left/right; overlay volume and dimmer use sliders.
+- Sports: league/competition directory and league team selection (TheSportsDB free coverage); national team search and provider badges where supplied.
+- Prayer: manual locality or explicit approximate IP-city lookup; timezone-aware countdown/progress across midnight. Weather moves to header, independent city and °C/°F, long-press settings.
+- Sources: NASA EPIC remains. Pixabay/Pexels use user-provided API keys stored locally outside backups. Bing, Pikwizard, Life of Pix and Google Photos provide browser/system image import, not unsupported automatic downloads. The cloud picker depends on the device/provider. Older source identifiers remain for migration of saved images and are not selectable.
+- Experimental app channels: opt-in, read-only preview provider query subject to Android TV OEM permissions and apps publishing channels; no promise of Google TV account recommendations or YouTube private data.

@@ -15,11 +15,16 @@ enum class OperationMode {
 @Serializable
 enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING, ONLINE }
 
-@Serializable enum class WallpaperSource { COMMONS, OPENVERSE, NASA_EPIC }
+@Serializable enum class WallpaperSource { COMMONS, OPENVERSE, NASA_EPIC, BING, GOOGLE_PHOTOS, PIKWIZARD, PIXABAY, PEXELS, LIFE_OF_PIX;
+    companion object {
+        val available = listOf(BING, GOOGLE_PHOTOS, PIKWIZARD, PIXABAY, PEXELS, LIFE_OF_PIX, NASA_EPIC)
+    }
+}
+@Serializable enum class AppFocusShape { ROUND, SQUARE }
 @Serializable enum class HomeWidget { MATCHES, PRAYER, NEWS, WEATHER, DEVICE, DATE }
 @Serializable enum class WidgetSide { START, END }
 @Serializable enum class NewsSource { BBC_ARABIC, BBC_ENGLISH }
-@Serializable data class FavoriteTeam(val id: String, val name: String, val leagueId: String = "", val league: String = "")
+@Serializable data class FavoriteTeam(val id: String, val name: String, val leagueId: String = "", val league: String = "", val badge: String = "")
 @Serializable data class OnlineWallpaper(val fileName: String, val title: String, val creator: String = "", val license: String = "", val page: String = "", val source: WallpaperSource = WallpaperSource.COMMONS, val capturedAt: Long = 0L)
 
 @Serializable
@@ -88,7 +93,7 @@ data class CustomInputMeta(
 
 @Serializable
 data class MiraSettings(
-    val version: Int = 1,
+    val version: Int = 2,
     val operationMode: OperationMode = OperationMode.COMBINED,
     val languageCode: String = "ar",
     val themeId: MiraThemeId = MiraThemeId.OCEAN_BLUE,
@@ -99,6 +104,11 @@ data class MiraSettings(
     val bodyFontScale: Float = 1.0f,
     val cardCornerRadiusDp: Float = 18f,
     val cardOpacity: Float = 0.88f,
+    val buttonOpacity: Float = .84f,
+    val showAppCardBackground: Boolean = true,
+    val appFocusShape: AppFocusShape = AppFocusShape.SQUARE,
+    val showAppChannels: Boolean = false,
+    val clock24Hour: Boolean = true,
     val gridColumns: Int = 5,
     val cardHeightDp: Float = 128f,
     val itemSpacingDp: Float = 16f,
@@ -108,7 +118,11 @@ data class MiraSettings(
     val layoutStyle: AppLayoutStyle = AppLayoutStyle.HORIZONTAL_ROWS,
     val sortOrder: AppSortOrder = AppSortOrder.MANUAL,
     val showClock: Boolean = true,
-    val showWeatherCard: Boolean = false,
+    val showWeatherCard: Boolean = true,
+    val weatherCity: String = "Basra",
+    val weatherCountry: String = "Iraq",
+    val weatherFahrenheit: Boolean = false,
+    val showTeamBadges: Boolean = true,
     val showWifiStatus: Boolean = true,
     val showCurrentInput: Boolean = true,
     val widgetsEnabled: Boolean = true,
@@ -145,7 +159,7 @@ data class MiraSettings(
     val hiddenQuickSettings: Set<String> = emptySet(),
     val wallpaperUri: String? = null,
     val wallpaperMode: WallpaperMode = WallpaperMode.SHARED,
-    val onlineWallpaperSource: WallpaperSource = WallpaperSource.COMMONS,
+    val onlineWallpaperSource: WallpaperSource = WallpaperSource.NASA_EPIC,
     val onlineWallpaperIntervalMinutes: Int = 0,
     val onlineWallpaper: OnlineWallpaper? = null,
     val savedOnlineWallpapers: List<OnlineWallpaper> = emptyList(),
@@ -194,11 +208,18 @@ fun MiraSettings.sanitized(): MiraSettings {
     val home = listOf("favorites", "recent", "inputs", "apps", "folders")
     val quick = defaults.quickSettingOrder
     return copy(
+        version = 2,
         languageCode = if (languageCode.startsWith("ar")) "ar" else "en",
         titleFontSizeSp = safe(titleFontSizeSp, 24f, 52f, 38f),
         bodyFontScale = safe(bodyFontScale, .85f, 1.3f, 1f),
         cardCornerRadiusDp = safe(cardCornerRadiusDp, 0f, 32f, 18f),
-        cardOpacity = safe(cardOpacity, .4f, 1f, .88f),
+        cardOpacity = safe(cardOpacity, 0f, 1f, .88f),
+        buttonOpacity = safe(buttonOpacity, 0f, 1f, .84f),
+        onlineWallpaperSource = onlineWallpaperSource.takeIf { it in WallpaperSource.available } ?: WallpaperSource.NASA_EPIC,
+        showWeatherCard = version < 2 || showWeatherCard || HomeWidget.WEATHER in visibleWidgets,
+        visibleWidgets = visibleWidgets - HomeWidget.WEATHER,
+        weatherCity = (if(version<2)widgetCity else weatherCity).trim().take(60).ifBlank { "Basra" },
+        weatherCountry = (if(version<2)widgetCountry else weatherCountry).trim().take(60).ifBlank { "Iraq" },
         gridColumns = gridColumns.coerceIn(2, 7),
         cardHeightDp = safe(cardHeightDp, 90f, 180f, 128f),
         itemSpacingDp = safe(itemSpacingDp, 4f, 28f, 16f),
@@ -215,7 +236,7 @@ fun MiraSettings.sanitized(): MiraSettings {
         widgetCountry = widgetCountry.trim().take(60).ifBlank { "Iraq" },
         prayerMethod = prayerMethod.coerceIn(0, 23),
         prayerSchool = prayerSchool.coerceIn(0, 1),
-        favoriteTeams = favoriteTeams.filter { it.id.matches(Regex("[0-9]{1,12}")) && it.name.isNotBlank() }.distinctBy { it.id }.take(12).map { it.copy(name = it.name.take(100), league = it.league.take(100), leagueId = it.leagueId.take(12)) },
+        favoriteTeams = favoriteTeams.filter { it.id.matches(Regex("[0-9]{1,12}")) && it.name.isNotBlank() }.distinctBy { it.id }.take(12).map { it.copy(name = it.name.take(100), league = it.league.take(100), leagueId = it.leagueId.take(12), badge = it.badge.take(500).takeIf { u -> u.startsWith("https://") }.orEmpty()) },
         onlineWallpaperIntervalMinutes = onlineWallpaperIntervalMinutes.coerceIn(0, 1440),
         onlineWallpaper = onlineWallpaper?.takeIf { it.fileName.matches(Regex("wall_[0-9a-f-]+\\.jpg")) },
         savedOnlineWallpapers = savedOnlineWallpapers.filter { it.fileName.matches(Regex("wall_[0-9a-f-]+\\.jpg")) }.distinctBy { it.fileName }.take(20),

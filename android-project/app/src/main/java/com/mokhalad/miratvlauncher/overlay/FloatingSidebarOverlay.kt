@@ -19,7 +19,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
-import androidx.tv.material3.Button
+import com.mokhalad.miratvlauncher.ui.Button
+import com.mokhalad.miratvlauncher.ui.LocalButtonOpacity
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
@@ -30,6 +31,7 @@ import com.mokhalad.miratvlauncher.system.TvInputSource
 import com.mokhalad.miratvlauncher.theme.MiraPalette
 import com.mokhalad.miratvlauncher.theme.MiraThemeEngine
 import kotlinx.coroutines.delay
+import com.mokhalad.miratvlauncher.ui.NumberControl
 
 @Composable
 fun FloatingSidebarOverlay(
@@ -67,6 +69,7 @@ fun FloatingSidebarOverlay(
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val corner = settings.overlayCornerRadiusDp.coerceIn(0f, 36f).dp
     val bg = palette.surface.copy(alpha = settings.overlayAlpha.coerceIn(0.4f, 1f))
+    CompositionLocalProvider(LocalButtonOpacity provides settings.buttonOpacity) {
     Column(
         Modifier.fillMaxSize().padding(8.dp).clip(RoundedCornerShape(corner)).background(bg).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -104,8 +107,7 @@ fun FloatingSidebarOverlay(
                         items(ordered, key = { it }) { id ->
                             when (id) {
                                 "volume" -> VolumeControls(palette, volume, maxVolume, muted, isArabic,
-                                    { systemActions.adjustVolumeDown(); volume = systemActions.getMediaVolume() },
-                                    { systemActions.adjustVolumeUp(); volume = systemActions.getMediaVolume() })
+                                    { v -> systemActions.setMediaVolume(v); volume=systemActions.getMediaVolume() })
                                 "mute" -> Action(l(if (muted) "استعادة الصوت" else "كتم الصوت", if (muted) "Unmute" else "Mute"), "", palette) {
                                     systemActions.toggleMute(); muted = systemActions.isMuted()
                                 }
@@ -135,15 +137,11 @@ fun FloatingSidebarOverlay(
                         item {
                             Text(l("تعتيم بصري فقط: ", "Visual dimmer only: ") + "${(settings.softwareDimmerPercent * 100).toInt()}%", color = palette.textPrimary)
                             Text(l("ليس تحكماً بالإضاءة الخلفية.", "Not hardware backlight control."), color = palette.textSecondary, fontSize = 11.sp)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(listOf(0f, 0.2f, 0.4f, 0.6f)) { n ->
-                                    Button(onClick = { onUpdateDimmer(n) }) { Text("${(n * 100).toInt()}%") }
-                                }
-                            }
+                            NumberControl(l("التعتيم %","Dim %"),(settings.softwareDimmerPercent*100).toInt(),0..70,5){onUpdateDimmer(it/100f)}
                         }
                     }
                     OverlayTab.SOUND -> {
-                        item { VolumeControls(palette, volume, maxVolume, muted, isArabic, { systemActions.adjustVolumeDown() }, { systemActions.adjustVolumeUp() }) }
+                        item { VolumeControls(palette, volume, maxVolume, muted, isArabic, { v -> systemActions.setMediaVolume(v); volume=systemActions.getMediaVolume() }) }
                         item { Action(l("الكتم", "Mute / unmute"), "", palette) { systemActions.toggleMute() } }
                         item { Action(l("إعدادات Dolby ومخرج الصوت", "Audio output & Dolby"), l("صفحة النظام", "System page"), palette) { systemActions.openAudioOutputShortcut() } }
                         item { Action(l("سماعات Bluetooth", "Bluetooth audio"), "", palette) { systemActions.openBluetoothSettings() } }
@@ -163,26 +161,19 @@ fun FloatingSidebarOverlay(
             }
         }
     }
+    }
 }
 
 @Composable
-private fun VolumeControls(palette: MiraPalette, volume: Int, max: Int, muted: Boolean, ar: Boolean, down: () -> Unit, up: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text((if (ar) "الصوت" else "Volume") + " · $volume / $max" + if (muted) " (🔇)" else "", color = palette.textPrimary)
-        Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(5.dp)).background(palette.surfaceElevated)) {
-            Box(Modifier.fillMaxWidth((volume.toFloat() / max).coerceIn(0f, 1f)).fillMaxHeight().background(palette.primary))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = down, modifier = Modifier.weight(1f)) { Text("−") }
-            Button(onClick = up, modifier = Modifier.weight(1f)) { Text("+") }
-        }
-    }
+private fun VolumeControls(palette: MiraPalette, volume: Int, max: Int, muted: Boolean, ar: Boolean, onVolume: (Int)->Unit) {
+    NumberControl(if (ar) "الصوت" else "Volume",volume,0..max,1,onVolume)
+    if(muted) Text(if(ar) "مكتوم" else "Muted",color=palette.textSecondary,fontSize=12.sp)
 }
 
 @Composable
 private fun Action(title: String, subtitle: String, palette: MiraPalette, onClick: () -> Unit) {
     Surface(onClick = onClick, modifier = Modifier.fillMaxWidth(),
-        colors = ClickableSurfaceDefaults.colors(containerColor = palette.surfaceElevated, focusedContainerColor = palette.surface),
+        colors = ClickableSurfaceDefaults.colors(containerColor = palette.surfaceElevated.copy(alpha=LocalButtonOpacity.current), focusedContainerColor = palette.surface.copy(alpha=LocalButtonOpacity.current.coerceAtLeast(.15f))),
         border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, palette.focusBorder), shape = RoundedCornerShape(12.dp))),
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp))) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {

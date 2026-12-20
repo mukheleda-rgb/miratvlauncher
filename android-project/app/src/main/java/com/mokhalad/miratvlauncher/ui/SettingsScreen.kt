@@ -11,13 +11,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import android.view.KeyEvent
+import kotlin.math.roundToInt
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Button
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mokhalad.miratvlauncher.overlay.MiraAccessibilityService
 import androidx.tv.material3.Text
@@ -103,10 +108,10 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
         item {
             Heading(l("ودجت الرئيسية", "Home widgets"), palette)
             Toggle(l("إظهار جميع الودجت", "Show widgets"), settings.widgetsEnabled) { update { it.copy(widgetsEnabled = !it.widgetsEnabled) } }
-            Choices(listOf(25,30,33,40,45),settings.widgetWidthPercent,{ "$it%" }) { width -> update { it.copy(widgetWidthPercent=width) } }
+            NumberControl(l("عرض الودجت %","Widget width %"),settings.widgetWidthPercent,25..45){ width -> update { it.copy(widgetWidthPercent=width) } }
             NumberControl(l("شفافية الودجت %","Widget opacity %"),(settings.widgetOpacity*100).toInt(),25..100,5){ v->update{it.copy(widgetOpacity=v/100f)} }
             Choices(WidgetSide.entries,settings.widgetSide,{ side -> if(side == WidgetSide.START)l("بداية الشاشة","Start") else l("نهاية الشاشة","End") }) { side->update{it.copy(widgetSide=side)} }
-            HomeWidget.entries.forEach { id ->
+            HomeWidget.entries.filterNot { it == HomeWidget.WEATHER }.forEach { id ->
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     Text(widgetLabel(id,isArabic),color=palette.textPrimary,modifier=Modifier.weight(1f))
                     Toggle(if(id in settings.visibleWidgets)l("ظاهر","Shown")else l("مخفي","Hidden"),id in settings.visibleWidgets){
@@ -180,12 +185,19 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
         }
         item {
             Heading(l("البطاقات والشاشة الرئيسية", "Cards & home"), palette)
-            Choices(listOf(AppLayoutStyle.CARDS,AppLayoutStyle.GRID,AppLayoutStyle.LIST),settings.layoutStyle,{ layoutLabel(it,isArabic) }) { style -> update { it.copy(layoutStyle=style) } }
+            Choices(AppLayoutStyle.entries,settings.layoutStyle,{ layoutLabel(it,isArabic) }) { style -> update { it.copy(layoutStyle=style) } }
             NumberControl(l("عدد الأعمدة", "Columns"), settings.gridColumns, 2..7) { n -> update { it.copy(gridColumns = n) } }
             NumberControl(l("ارتفاع البطاقة", "Card height"), settings.cardHeightDp.toInt(), 90..180, 10) { n -> update { it.copy(cardHeightDp = n.toFloat()) } }
-            NumberControl(l("شفافية البطاقة %", "Card opacity %"), (settings.cardOpacity * 100).toInt(), 40..100, 5) { n -> update { it.copy(cardOpacity = n / 100f) } }
+            NumberControl(l("شفافية البطاقة %", "Card opacity %"), (settings.cardOpacity * 100).toInt(), 0..100, 5) { n -> update { it.copy(cardOpacity = n / 100f) } }
+            NumberControl(l("شفافية الأزرار %","Button opacity %"),(settings.buttonOpacity*100).toInt(),0..100,5){ n -> update { it.copy(buttonOpacity=n/100f) } }
+            Toggle(l("خلفية بطاقة التطبيق","App card background"),settings.showAppCardBackground){update{it.copy(showAppCardBackground=!it.showAppCardBackground)}}
+            Choices(AppFocusShape.entries,settings.appFocusShape,{if(it==AppFocusShape.ROUND) l("مؤشر دائري","Round focus") else l("مؤشر مربع","Square focus")}){ shape->update{it.copy(appFocusShape=shape)} }
+            Toggle(l("قنوات التطبيقات المتاحة","Available app channels"),settings.showAppChannels){update{it.copy(showAppChannels=!it.showAppChannels)}}
             NumberControl(l("استدارة", "Corner radius"), settings.cardCornerRadiusDp.toInt(), 0..32, 2) { n -> update { it.copy(cardCornerRadiusDp = n.toFloat()) } }
             NumberControl(l("التباعد", "Spacing"), settings.itemSpacingDp.toInt(), 4..28, 2) { n -> update { it.copy(itemSpacingDp = n.toFloat()) } }
+            Choices(listOf(true,false),settings.clock24Hour,{if(it) l("24 ساعة","24 hours") else l("12 ساعة","12 hours")}){ v->update{it.copy(clock24Hour=v)}}
+            Toggle(l("الطقس بجانب الساعة","Weather by clock"),settings.showWeatherCard){ update { it.copy(showWeatherCard=!it.showWeatherCard) } }
+            Button(onClick={onWidget(HomeWidget.WEATHER)}){Text(l("إعدادات الطقس","Weather settings"))}
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Toggle(l("الساعة", "Clock"), settings.showClock) { update { s -> s.copy(showClock = !s.showClock) } }
                 Toggle("Wi-Fi", settings.showWifiStatus) { update { s -> s.copy(showWifiStatus = !s.showWifiStatus) } }
@@ -273,11 +285,26 @@ private fun Toggle(name: String, enabled: Boolean, onClick: () -> Unit) {
 }
 @Composable
 internal fun NumberControl(name: String, value: Int, range: IntRange, step: Int = 1, onChange: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("$name · $value", modifier = Modifier.weight(1f))
-        Button(onClick = { onChange((value - step).coerceIn(range)) }, enabled = value > range.first) { Text("−") }
-        Button(onClick = { onChange((value + step).coerceIn(range)) }, enabled = value < range.last) { Text("+") }
+    var position by remember(value,range) { mutableIntStateOf(value.coerceIn(range)) }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    fun change(n: Int) {
+        val next = n.coerceIn(range)
+        if (next != position) { position = next; onChange(next) }
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical=3.dp)) {
+        Text("$name · $position")
+        Slider(value=position.toFloat(), onValueChange={ v ->
+            change(range.first+((v-range.first)/step.coerceAtLeast(1)).roundToInt()*step.coerceAtLeast(1))
+        }, valueRange=range.first.toFloat()..range.last.toFloat(),
+            modifier=Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
+                val e=event.nativeKeyEvent
+                if(e.keyCode==KeyEvent.KEYCODE_DPAD_LEFT || e.keyCode==KeyEvent.KEYCODE_DPAD_RIGHT){
+                    if(e.action==KeyEvent.ACTION_DOWN) {
+                        val positive=(e.keyCode==KeyEvent.KEYCODE_DPAD_RIGHT) != rtl
+                        change(position+if(positive) step else -step)
+                    }; true
+                } else false
+            })
     }
 }
 @Composable

@@ -10,6 +10,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.LinearProgressIndicator
+import coil.compose.AsyncImage
+import java.time.ZonedDateTime
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,7 +22,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
-import androidx.tv.material3.Button
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
@@ -77,7 +79,7 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
     LaunchedEffect(Unit) { while (true) { today = LocalDate.now(); delay(60_000) } }
     LazyColumn(modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
-        items(HomeWidget.entries.filter { it in settings.visibleWidgets }, key = { it.name }) { id ->
+        items(HomeWidget.entries.filter { it in settings.visibleWidgets && it != HomeWidget.WEATHER }, key = { it.name }) { id ->
             Column(Modifier.fillMaxWidth().background(palette.surface.copy(alpha = settings.widgetOpacity), RoundedCornerShape(18.dp)).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(onClick = { onConfigure(id) }, onLongClick = { onConfigure(id) },
@@ -95,7 +97,7 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
                     HomeWidget.MATCHES -> MatchesWidget(settings, today, ar, palette)
                     HomeWidget.PRAYER -> PrayerWidget(settings, today, ar, palette)
                     HomeWidget.NEWS -> NewsWidget(settings, ar, palette)
-                    HomeWidget.WEATHER -> WeatherWidget(settings, ar, palette)
+                    HomeWidget.WEATHER -> Unit
                     HomeWidget.DEVICE -> {
                         Text(if (ar) "المساحة المتاحة" else "Free storage", color = palette.textSecondary, fontSize = 12.sp)
                         Text("${ByteFormatter.format(info.storageAvailableBytes)} / ${ByteFormatter.format(info.storageTotalBytes)}", color = palette.textPrimary, fontSize = 15.sp)
@@ -124,7 +126,11 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
     result.value?.let { fixtures ->
         if (fixtures.isEmpty()) Text(if (ar) "لا توجد مباريات مؤكدة من المصدر اليوم" else "No matches returned by the source today", color = palette.textSecondary, fontSize = 12.sp)
         fixtures.take(5).forEach { f ->
-            Text("${f.home} – ${f.away}", color = palette.textPrimary, fontSize = 13.sp, maxLines = 2)
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                if(settings.showTeamBadges) TeamBadge(f.homeBadge)
+                Text("${f.home} – ${f.away}", color = palette.textPrimary, fontSize = 13.sp, maxLines = 2,modifier=Modifier.weight(1f))
+                if(settings.showTeamBadges) TeamBadge(f.awayBadge)
+            }
             Text("${f.time} · ${f.score.ifBlank { f.league }}", color = palette.primary, fontSize = 12.sp)
         }
     }
@@ -137,12 +143,20 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
     Text("${settings.widgetCity}, ${settings.widgetCountry}", color = palette.primary, fontSize = 12.sp)
     FeedNotice(result, ar, palette)
     val arabic = mapOf("Fajr" to "الفجر","Sunrise" to "الشروق","Dhuhr" to "الظهر","Asr" to "العصر","Maghrib" to "المغرب","Isha" to "العشاء")
-    result.value.orEmpty().forEach { prayer ->
+    result.value?.today.orEmpty().forEach { prayer ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(if(ar) arabic[prayer.key] ?: prayer.key else prayer.key, color=palette.textPrimary, fontSize=13.sp)
             Text(prayer.time, color=palette.textPrimary, fontSize=13.sp)
         }
     }
+    var now by remember{mutableStateOf(ZonedDateTime.now())}
+    LaunchedEffect(Unit){while(true){now=ZonedDateTime.now();delay(1000L)}}
+    result.value?.let{schedule->prayerCountdown(schedule.prayers,now)?.let{countdown->
+        val h=countdown.seconds/3600;val m=countdown.seconds%3600/60;val sec=countdown.seconds%60
+        Text((if(ar)"الصلاة القادمة: " else "Next prayer: ")+(if(ar)arabic[countdown.next.key]?:countdown.next.key else countdown.next.key),color=palette.primary,fontSize=13.sp)
+        Text(String.format(Locale.US,"%02d:%02d:%02d",h,m,sec),color=palette.textPrimary,fontSize=17.sp)
+        LinearProgressIndicator(progress={countdown.progress},modifier=Modifier.fillMaxWidth(),color=palette.primary,trackColor=palette.surfaceElevated)
+    }}
     Text(if (ar) "AlAdhan · توقيت محسوب وقد يختلف محلياً" else "AlAdhan · calculated, may differ locally", color = palette.textSecondary, fontSize = 10.sp)
 }
 @Composable private fun NewsWidget(settings: MiraSettings, ar: Boolean, palette: MiraPalette) {
@@ -159,15 +173,29 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
     if (failed) Text(if(ar) "لا يوجد متصفح لفتح الخبر" else "No browser available", color = palette.textSecondary, fontSize = 11.sp)
     Text(if(settings.newsSource == NewsSource.BBC_ARABIC) "BBC عربي · RSS" else "BBC World · RSS", color=palette.textSecondary,fontSize=10.sp)
 }
-@Composable private fun WeatherWidget(settings: MiraSettings, ar: Boolean, palette: MiraPalette) {
-    val result = rememberFeed(settings.widgetCity to settings.widgetCountry, 30 * 60_000L) { DashboardFeeds.weather(settings.widgetCity,settings.widgetCountry) }
-    FeedNotice(result, ar, palette)
-    result.value?.let { data ->
-        val label = when(data.descriptionCode) { 0 -> if(ar) "صحو" else "Clear"; in 1..3 -> if(ar) "غائم جزئياً" else "Cloudy"; in 45..48 -> if(ar) "ضباب" else "Fog"; in 51..67, in 80..82 -> if(ar) "أمطار" else "Rain"; in 71..77,85,86 -> if(ar) "ثلوج" else "Snow"; in 95..99 -> if(ar) "عواصف" else "Storm"; else -> if(ar) "غير محدد" else "Unknown" }
-        Text("${data.city} · ${data.temperature}",color=palette.textPrimary,fontSize=19.sp)
-        Text(label,color=palette.textSecondary,fontSize=12.sp)
+@Composable
+private fun TeamBadge(url:String){
+    if(url.startsWith("https://")) AsyncImage(model=url,contentDescription=null,modifier=Modifier.size(26.dp))
+}
+@Composable
+fun HeaderWeather(settings:MiraSettings,ar:Boolean,palette:MiraPalette,onConfigure:()->Unit){
+    val result=rememberFeed(listOf(settings.weatherCity,settings.weatherCountry,settings.weatherFahrenheit),30*60_000L){
+        DashboardFeeds.weather(settings.weatherCity,settings.weatherCountry,settings.weatherFahrenheit)
     }
-    Text("Open-Meteo.com",color=palette.textSecondary,fontSize=10.sp)
+    val weather=result.value
+    val icon=when(weather?.descriptionCode ?: -1){0->Icons.Default.WbSunny;in 51..99->Icons.Default.Grain;else->Icons.Default.Cloud}
+    Surface(onClick=onConfigure,onLongClick=onConfigure,modifier=Modifier.remoteReleaseClick(onConfigure,onConfigure),
+        colors=ClickableSurfaceDefaults.colors(containerColor=androidx.compose.ui.graphics.Color.Transparent,focusedContainerColor=palette.surfaceElevated.copy(alpha=LocalButtonOpacity.current)),
+        border=ClickableSurfaceDefaults.border(focusedBorder=Border(BorderStroke(2.dp,palette.focusBorder),shape=RoundedCornerShape(12.dp))),
+        shape=ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp))){
+        Row(Modifier.padding(horizontal=6.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+            Icon(icon,if(ar)"الطقس" else "Weather",tint=palette.primary,modifier=Modifier.size(22.dp))
+            Column(horizontalAlignment=Alignment.End){
+                Text(weather?.temperature ?: "—",color=palette.textPrimary,fontSize=20.sp)
+                Text(weather?.city ?: if(result.error) (if(ar)"غير متاح" else "Unavailable") else settings.weatherCity,color=palette.textSecondary,fontSize=10.sp,maxLines=1)
+            }
+        }
+    }
 }
 
 @Composable
@@ -179,11 +207,34 @@ fun WidgetSettingsPanel(id: HomeWidget, settings: MiraSettings, palette: MiraPal
     var searching by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<FavoriteTeam>>(emptyList()) }
     var error by remember { mutableStateOf(false) }
-    var city by remember(settings.widgetCity) { mutableStateOf(settings.widgetCity) }
-    var country by remember(settings.widgetCountry) { mutableStateOf(settings.widgetCountry) }
+    val storedCity=if(id==HomeWidget.WEATHER)settings.weatherCity else settings.widgetCity
+    val storedCountry=if(id==HomeWidget.WEATHER)settings.weatherCountry else settings.widgetCountry
+    var city by remember(storedCity){mutableStateOf(storedCity)}
+    var country by remember(storedCountry){mutableStateOf(storedCountry)}
+    var detecting by remember{mutableStateOf(false)}
+    var detectError by remember{mutableStateOf(false)}
+    fun saveCity(c:String,k:String) { viewModel.updateSettings{if(id==HomeWidget.WEATHER)it.copy(weatherCity=c,weatherCountry=k) else it.copy(widgetCity=c,widgetCountry=k)} }
+    var leagues by remember{mutableStateOf<List<SportsLeague>>(emptyList())}
+    var league by remember{mutableStateOf<SportsLeague?>(null)}
+    var leagueFilter by remember{mutableStateOf("")}
+    var leaguePage by remember{mutableIntStateOf(0)}
+    var teamPage by remember{mutableIntStateOf(0)}
+    var loadingLeagues by remember{mutableStateOf(false)}
+    var leagueError by remember{mutableStateOf(false)}
+    fun loadLeagues(){
+        if(loadingLeagues)return
+        loadingLeagues=true;leagueError=false
+        scope.launch{try{leagues=DashboardFeeds.leagues()}catch(c:CancellationException){throw c}catch(_:Exception){leagueError=true}finally{loadingLeagues=false}}
+    }
+    LaunchedEffect(id){if(id==HomeWidget.MATCHES)loadLeagues()}
+    fun openLeague(selected:SportsLeague){
+        if(searching)return
+        league=selected;searching=true;error=false;results=emptyList();teamPage=0
+        scope.launch{try{results=DashboardFeeds.leagueTeams(selected)}catch(c:CancellationException){throw c}catch(_:Exception){error=true}finally{searching=false}}
+    }
     fun search(q: String) {
         if (searching || q.trim().length < 2) return
-        query = q; searching = true; error = false
+        query = q; league=null; teamPage=0; searching = true; error = false
         scope.launch {
             try { results = DashboardFeeds.searchTeams(q) }
             catch (e: CancellationException) { throw e }
@@ -196,28 +247,53 @@ fun WidgetSettingsPanel(id: HomeWidget, settings: MiraSettings, palette: MiraPal
             Text(l("الفرق المختارة", "Selected teams") + " (${settings.favoriteTeams.size})", color = palette.primary)
             settings.favoriteTeams.forEach { team ->
                 Button(onClick = { viewModel.updateSettings { it.copy(favoriteTeams = it.favoriteTeams.filterNot { f -> f.id == team.id }) } }, modifier = Modifier.fillMaxWidth()) {
-                    Text(team.name, Modifier.weight(1f)); Icon(Icons.Default.RemoveCircleOutline, l("إزالة","Remove"))
+                    if(settings.showTeamBadges) TeamBadge(team.badge); Text(team.name, Modifier.weight(1f)); Icon(Icons.Default.RemoveCircleOutline, l("إزالة","Remove"))
                 }
             }
             OutlinedTextField(value=query,onValueChange={query=it.take(70)}, label={Text(l("اسم الفريق بالإنجليزية","Team name in English"))},singleLine=true,modifier=Modifier.fillMaxWidth())
             Button(onClick={search(query)},enabled=!searching && query.trim().length>=2) { Text(if(searching) l("جاري البحث…","Searching…") else l("بحث","Search")) }
-            // Common teams are shortcuts to real provider search, not invented team IDs.
-            listOf("Real Madrid","Barcelona","Liverpool","Manchester City","Arsenal","Al Nassr","Iraq").chunked(2).forEach { group ->
-                Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) { group.forEach { name -> Button(onClick={search(name)},enabled=!searching){Text(name,fontSize=12.sp)} } }
+            Button(onClick={viewModel.updateSettings{it.copy(showTeamBadges=!it.showTeamBadges)}}){Text((if(settings.showTeamBadges)"✓ " else "")+l("شعارات الفرق والمنتخبات","Team and national badges"))}
+            Text(l("الدوريات والبطولات","Leagues & competitions"),color=palette.primary)
+            if(league!=null){
+                Button(onClick={league=null;results=emptyList();teamPage=0},enabled=!searching){Text(l("رجوع للدوريات","Back to leagues"))}
+                Text(league?.name.orEmpty(),color=palette.primary)
+            }else{
+                OutlinedTextField(value=leagueFilter,onValueChange={leagueFilter=it.take(70);leaguePage=0},label={Text(l("بحث عن دوري أو بطولة","Find league or competition"))},singleLine=true,modifier=Modifier.fillMaxWidth())
+                if(loadingLeagues)Text(l("تحميل الدوريات…","Loading leagues…"))
+                if(leagueError)Button(onClick={loadLeagues()}){Text(l("تعذر التحميل؛ إعادة المحاولة","Retry leagues"))}
+                val filtered=leagues.filter{it.name.contains(leagueFilter,true)||it.alternate.contains(leagueFilter,true)}
+                filtered.drop(leaguePage*15).take(15).forEach{entry->Button(onClick={openLeague(entry)},enabled=!searching,modifier=Modifier.fillMaxWidth()){Text(entry.name)}}
+                Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                    Button(onClick={leaguePage--},enabled=leaguePage>0){Text(l("السابق","Previous"))}
+                    Button(onClick={leaguePage++},enabled=(leaguePage+1)*15<filtered.size){Text(l("التالي","Next"))}
+                }
+                Text(l("يمكن البحث عن المنتخبات بالاسم أو ضمن البطولات الدولية.","Find national teams by name or international competitions."),fontSize=12.sp,color=palette.textSecondary)
             }
             if(error) Text(l("تعذر البحث لدى المصدر","Search provider unavailable"),color=palette.textSecondary)
-            else if(!searching && query.isNotBlank() && results.isEmpty()) Text(l("لا نتائج معروضة","No results shown"),color=palette.textSecondary,fontSize=12.sp)
-            results.forEach { team ->
+            else if(!searching && (query.isNotBlank() || league!=null) && results.isEmpty()) Text(l("لا نتائج معروضة","No results shown"),color=palette.textSecondary,fontSize=12.sp)
+            results.drop(teamPage*15).take(15).forEach { team ->
                 val chosen=settings.favoriteTeams.any{it.id==team.id}
                 Button(onClick={viewModel.updateSettings { s -> s.copy(favoriteTeams=if(chosen) s.favoriteTeams.filterNot{it.id==team.id} else (s.favoriteTeams+team).take(12)) } }, modifier=Modifier.fillMaxWidth(), enabled=chosen||settings.favoriteTeams.size<12){
-                    Text(team.name,Modifier.weight(1f)); Icon(if(chosen) Icons.Default.Check else Icons.Default.Add,null)
+                    if(settings.showTeamBadges) TeamBadge(team.badge); Text(team.name,Modifier.weight(1f)); Icon(if(chosen) Icons.Default.Check else Icons.Default.Add,null)
                 }
+            }
+            if(results.size>15)Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                Button(onClick={teamPage--},enabled=teamPage>0){Text(l("السابق","Previous"))}
+                Button(onClick={teamPage++},enabled=(teamPage+1)*15<results.size){Text(l("التالي","Next"))}
             }
         }
         if(id==HomeWidget.PRAYER || id==HomeWidget.WEATHER){
             OutlinedTextField(value=city,onValueChange={city=it.take(60)},label={Text(l("المدينة","City"))},singleLine=true,modifier=Modifier.fillMaxWidth())
             OutlinedTextField(value=country,onValueChange={country=it.take(60)},label={Text(l("الدولة","Country"))},singleLine=true,modifier=Modifier.fillMaxWidth())
-            Button(onClick={viewModel.updateSettings{it.copy(widgetCity=city.trim(),widgetCountry=country.trim())}},enabled=city.isNotBlank()&&country.isNotBlank()){Text(l("حفظ المدينة","Save city"))}
+            Button(onClick={saveCity(city.trim(),country.trim())},enabled=city.isNotBlank()&&country.isNotBlank()){Text(l("حفظ المدينة","Save city"))}
+            Text(l("الكشف التقريبي يرسل عنوان IP لمزوّد تحديد المدينة؛ يمكنك الكتابة بدلاً منه.","Approximate detection uses an IP geolocation provider; manual entry is available."),fontSize=11.sp,color=palette.textSecondary)
+            Button(onClick={detecting=true;detectError=false;scope.launch{
+                try{val place=DashboardFeeds.detectCity();city=place.city;country=place.country;saveCity(city,country)}
+                catch(c:CancellationException){throw c}catch(_:Exception){detectError=true}finally{detecting=false}
+            }},enabled=!detecting){Text(if(detecting)l("جاري الكشف…","Detecting…")else l("اكتشاف المدينة تلقائياً","Detect city automatically"))}
+            if(detectError)Text(l("تعذر الكشف؛ أدخل المدينة يدوياً","Detection failed; enter city manually"),color=palette.textSecondary)
+            if(id==HomeWidget.WEATHER)Button(onClick={viewModel.updateSettings{it.copy(weatherFahrenheit=!it.weatherFahrenheit)}}){Text(if(settings.weatherFahrenheit)"°F · Fahrenheit" else "°C · Celsius")}
+
         }
         if(id==HomeWidget.PRAYER){
             Text(l("طريقة الحساب","Calculation method"),color=palette.primary)
@@ -229,6 +305,6 @@ fun WidgetSettingsPanel(id: HomeWidget, settings: MiraSettings, palette: MiraPal
         if(id==HomeWidget.NEWS) NewsSource.entries.forEach { source ->
             Button(onClick={viewModel.updateSettings{it.copy(newsSource=source)}}){Text((if(settings.newsSource==source)"✓ " else "")+if(source==NewsSource.BBC_ARABIC)"BBC عربي" else "BBC World")}
         }
-        Button(onClick={viewModel.updateSettings{it.copy(visibleWidgets=it.visibleWidgets-id)};onDismiss()}){Text(l("إخفاء هذه الودجت","Hide this widget"))}
+        Button(onClick={viewModel.updateSettings{if(id==HomeWidget.WEATHER)it.copy(showWeatherCard=false)else it.copy(visibleWidgets=it.visibleWidgets-id)};onDismiss()}){Text(if(id==HomeWidget.WEATHER)l("إخفاء الطقس","Hide weather")else l("إخفاء هذه الودجت","Hide this widget"))}
     }
 }

@@ -4,9 +4,9 @@ from datetime import date
 UA='MIRA-TV-Launcher/1.3 (public endpoint CI probe; github.com/mukheleda-rgb/miratvlauncher)'
 today=date.today().strftime('%d-%m-%Y')
 cases={
- 'Commons':('https://commons.wikimedia.org/w/api.php?'+urllib.parse.urlencode({'action':'query','format':'json','generator':'categorymembers','gcmtitle':'Category:Featured pictures of landscapes','gcmtype':'file','gcmlimit':3,'prop':'imageinfo','iiprop':'url|size|mime|extmetadata','iiurlwidth':1920}),lambda b: len(json.loads(b)['query']['pages'])),
  'NASA EPIC':('https://epic.gsfc.nasa.gov/api/natural',lambda b: len(json.loads(b))),
- 'Openverse':('https://api.openverse.org/v1/images/?q=landscape&license=by,by-sa,cc0,pdm&aspect_ratio=wide&size=large&page_size=3',lambda b: len(json.loads(b)['results'])),
+ 'Sports leagues':('https://www.thesportsdb.com/api/v1/json/123/all_leagues.php',lambda b: len(json.loads(b)['leagues'])),
+ 'League teams':('https://www.thesportsdb.com/api/v1/json/123/search_all_teams.php?l=English%20Premier%20League',lambda b: len(json.loads(b)['teams'])),
  'TheSportsDB':('https://www.thesportsdb.com/api/v1/json/123/searchteams.php?t=Arsenal',lambda b: len(json.loads(b)['teams'])),
  'AlAdhan':('https://api.aladhan.com/v1/timingsByCity/'+today+'?city=London&country=United%20Kingdom&method=3&school=0',lambda b: len(json.loads(b)['data']['timings'])),
  'BBC Arabic RSS':('https://feeds.bbci.co.uk/arabic/rss.xml',lambda b: len(ET.fromstring(b).findall('./channel/item'))),
