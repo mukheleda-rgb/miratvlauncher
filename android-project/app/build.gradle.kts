@@ -13,11 +13,19 @@ android {
         applicationId = "com.mokhalad.miratvlauncher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.2.1"
+        versionCode = 5
+        versionName = "1.2.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("en", "ar")
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
     }
 
     buildTypes {
@@ -36,6 +44,19 @@ android {
             // Configure signingConfig via local keystore or CI secrets before publishing.
             signingConfig = signingConfigs.getByName("debug")
         }
+    }
+
+    // Independent, universal sideload build: does not conflict with an existing
+    // standard install signed by a different development key.
+    buildTypes.create("compat") {
+        initWith(buildTypes.getByName("release"))
+        applicationIdSuffix = ".compat"
+        versionNameSuffix = "-compat"
+        isMinifyEnabled = false
+        isShrinkResources = false
+        isDebuggable = false
+        matchingFallbacks += listOf("release")
+        signingConfig = signingConfigs.getByName("debug")
     }
 
     compileOptions {
@@ -57,6 +78,8 @@ android {
     }
 
     packaging {
+        // Extract native libraries on install, including on older OEM builds.
+        jniLibs.useLegacyPackaging = true
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
