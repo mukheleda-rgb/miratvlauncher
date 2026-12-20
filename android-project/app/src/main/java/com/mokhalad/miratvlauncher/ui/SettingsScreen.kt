@@ -32,7 +32,10 @@ import java.io.File
 
 @Composable
 fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, palette: MiraPalette,
-                   isArabic: Boolean, viewModel: MainViewModel) {
+                   isArabic: Boolean, viewModel: MainViewModel,
+                   onNavigate: (MiraNavDestination) -> Unit = {},
+                   onWallpaper: () -> Unit = {},
+                   onWidget: (HomeWidget) -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val actualService by MiraAccessibilityService.serviceRunning.collectAsStateWithLifecycle()
@@ -49,7 +52,7 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
         if (uri != null) {
             if (persistRead(context, uri)) {
                 val dest = wallpaperDestination
-                update { s -> if (dest == null) s.copy(wallpaperUri = uri.toString()) else s.copy(sectionWallpapers = s.sectionWallpapers + (dest to uri.toString())) }
+                update { s -> if (dest == null) s.copy(wallpaperUri = uri.toString(), wallpaperMode = WallpaperMode.SHARED) else s.copy(sectionWallpapers = s.sectionWallpapers + (dest to uri.toString())) }
                 message = l("تم حفظ الخلفية", "Wallpaper saved")
             } else message = l("تعذر حفظ إذن الملف", "Could not retain file permission")
         }
@@ -90,6 +93,30 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
     }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(17.dp), contentPadding = PaddingValues(bottom = 30.dp)) {
         item {
+            Heading(l("إدارة التلفاز والتطبيقات", "TV & app management"), palette)
+            listOf(MiraNavDestination.INPUTS, MiraNavDestination.APPS, MiraNavDestination.REMOTE, MiraNavDestination.STORAGE, MiraNavDestination.DEVICE).chunked(2).forEach { group ->
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    group.forEach { dest -> Button(onClick={onNavigate(dest)},modifier=Modifier.weight(1f)){Text(if(isArabic)dest.labelAr else dest.labelEn)} }
+                }
+            }
+        }
+        item {
+            Heading(l("ودجت الرئيسية", "Home widgets"), palette)
+            Toggle(l("إظهار جميع الودجت", "Show widgets"), settings.widgetsEnabled) { update { it.copy(widgetsEnabled = !it.widgetsEnabled) } }
+            Choices(listOf(25,30,33,40,45),settings.widgetWidthPercent,{ "$it%" }) { width -> update { it.copy(widgetWidthPercent=width) } }
+            NumberControl(l("شفافية الودجت %","Widget opacity %"),(settings.widgetOpacity*100).toInt(),25..100,5){ v->update{it.copy(widgetOpacity=v/100f)} }
+            Choices(WidgetSide.entries,settings.widgetSide,{ side -> if(side == WidgetSide.START)l("بداية الشاشة","Start") else l("نهاية الشاشة","End") }) { side->update{it.copy(widgetSide=side)} }
+            HomeWidget.entries.forEach { id ->
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Text(widgetLabel(id,isArabic),color=palette.textPrimary,modifier=Modifier.weight(1f))
+                    Toggle(if(id in settings.visibleWidgets)l("ظاهر","Shown")else l("مخفي","Hidden"),id in settings.visibleWidgets){
+                        update{s->s.copy(visibleWidgets=if(id in s.visibleWidgets)s.visibleWidgets-id else s.visibleWidgets+id)}
+                    }
+                    Button(onClick={onWidget(id)}){Text(l("تخصيص","Configure"))}
+                }
+            }
+        }
+        item {
             Heading(l("وضع التطبيق", "Operation mode"), palette)
             Choices(OperationMode.entries, settings.operationMode, { when (it) {
                 OperationMode.FULL_LAUNCHER -> l("لانشر فقط", "Launcher")
@@ -127,7 +154,9 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                 WallpaperMode.PER_SECTION -> l("لكل تبويب", "Per section")
                 WallpaperMode.PANORAMIC -> l("بانورامية", "Panoramic")
                 WallpaperMode.ROTATING -> l("متغيرة", "Rotating")
+                WallpaperMode.ONLINE -> l("من الإنترنت","Online")
             } }) { mode -> update { it.copy(wallpaperMode = mode) } }
+            Button(onClick=onWallpaper){Text(l("مصادر الخلفيات المتجددة والمحفوظه","Online & saved wallpapers"))}
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { Button(onClick = { wallpaperDestination = null; invokePicker { imagePicker.launch(arrayOf("image/*")) } }) { Text(l("اختيار صورة", "Choose image")) } }
                 item { Button(onClick = { invokePicker { multiPicker.launch(arrayOf("image/*")) } }) { Text(l("عدة صور", "Multiple images")) } }
@@ -148,6 +177,7 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
         }
         item {
             Heading(l("البطاقات والشاشة الرئيسية", "Cards & home"), palette)
+            Choices(listOf(AppLayoutStyle.CARDS,AppLayoutStyle.GRID,AppLayoutStyle.LIST),settings.layoutStyle,{ layoutLabel(it,isArabic) }) { style -> update { it.copy(layoutStyle=style) } }
             NumberControl(l("عدد الأعمدة", "Columns"), settings.gridColumns, 2..7) { n -> update { it.copy(gridColumns = n) } }
             NumberControl(l("ارتفاع البطاقة", "Card height"), settings.cardHeightDp.toInt(), 90..180, 10) { n -> update { it.copy(cardHeightDp = n.toFloat()) } }
             NumberControl(l("شفافية البطاقة %", "Card opacity %"), (settings.cardOpacity * 100).toInt(), 40..100, 5) { n -> update { it.copy(cardOpacity = n / 100f) } }
@@ -160,7 +190,7 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
         }
         item {
             Heading(l("ترتيب أقسام الرئيسية", "Home section order"), palette)
-            OrderedControls((settings.homeSectionOrder + listOf("favorites", "recent", "inputs", "apps", "folders")).distinct(), settings.hiddenHomeSections,
+            OrderedControls((settings.homeSectionOrder + listOf("favorites", "recent", "apps", "folders")).distinct().filterNot { it == "inputs" }, settings.hiddenHomeSections,
                 onOrder = { order -> update { it.copy(homeSectionOrder = order) } },
                 onHidden = { hidden -> update { it.copy(hiddenHomeSections = hidden) } })
         }
@@ -239,7 +269,7 @@ private fun Toggle(name: String, enabled: Boolean, onClick: () -> Unit) {
     Button(onClick = onClick) { Text((if (enabled) "✓ " else "○ ") + name) }
 }
 @Composable
-private fun NumberControl(name: String, value: Int, range: IntRange, step: Int = 1, onChange: (Int) -> Unit) {
+internal fun NumberControl(name: String, value: Int, range: IntRange, step: Int = 1, onChange: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("$name · $value", modifier = Modifier.weight(1f))

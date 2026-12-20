@@ -59,7 +59,8 @@ fun InputsScreen(
     isArabic: Boolean,
     onSwitch: (String) -> Unit,
     onOpenChooser: () -> Unit,
-    onCustomize: (String, String, Boolean) -> Unit
+    onCustomize: (String, String, Boolean) -> Unit,
+    onRefresh: () -> Unit = {}
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -70,8 +71,9 @@ fun InputsScreen(
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Button(onClick = onOpenChooser) {
-                    Text(if (isArabic) "محدد النظام" else "System Input Chooser")
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Button(onClick=onRefresh){Text(if(isArabic)"تحديث المصادر" else "Refresh")}
+                    Button(onClick = onOpenChooser) { Text(if (isArabic) "محدد النظام" else "System Input Chooser") }
                 }
             }
             Text(
@@ -84,6 +86,7 @@ fun InputsScreen(
                 fontSize = 12.sp
             )
         }
+        if(inputs.isEmpty())item{Text(if(isArabic)"لم يعرض النظام مصادر مباشرة. استخدم محدد النظام." else "No direct inputs exposed; use the system selector.",color=palette.textSecondary)}
         items(inputs, key = { it.id }) { src ->
             var editing by remember { mutableStateOf(false) }
             var name by remember(src.label) { mutableStateOf(src.label) }
@@ -97,11 +100,13 @@ fun InputsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(Modifier.weight(1f)) {
                     Text(src.label, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Text("${src.id} · ${src.stateLabel}", color = palette.textSecondary, fontSize = 12.sp)
+                    Text((if(src.isConnected) (if(isArabic)"متصل" else "Connected") else (if(isArabic)"غير متصل" else "Disconnected"))+
+                        (if(src.isHidden) (if(isArabic)" · مخفي" else " · Hidden") else ""), color = palette.textSecondary, fontSize = 12.sp)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick={onCustomize(src.id,src.label,!src.isHidden)}){Text(if(src.isHidden) (if(isArabic)"إضافة" else "Show") else (if(isArabic)"إخفاء" else "Hide"))}
                     Button(onClick = { onSwitch(src.id) }) { Text(if (isArabic) "تبديل" else "Switch") }
                     Button(onClick = { editing = !editing }) { Text(if (isArabic) "تخصيص" else "Edit") }
                 }
@@ -110,7 +115,7 @@ fun InputsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, modifier = Modifier.weight(1f), singleLine = true)
                     Button(onClick = { onCustomize(src.id, name, src.isHidden); editing = false }) { Text(if (isArabic) "حفظ" else "Save") }
-                    Button(onClick = { onCustomize(src.id, name, !src.isHidden); editing = false }) { Text(if (src.isHidden) "Show" else "Hide") }
+                    Button(onClick = { onCustomize(src.id, name, !src.isHidden); editing = false }) { Text(if (src.isHidden) (if(isArabic)"إضافة" else "Show") else (if(isArabic)"إخفاء" else "Hide")) }
                 }
             }
             }

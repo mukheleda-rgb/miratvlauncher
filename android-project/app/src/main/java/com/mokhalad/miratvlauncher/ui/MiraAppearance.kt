@@ -108,12 +108,15 @@ fun MiraWallpaper(settings: MiraSettings, destination: MiraNavDestination, palet
         }
     }
     val raw = when (settings.wallpaperMode) {
-        WallpaperMode.NONE -> null
+        WallpaperMode.NONE, WallpaperMode.ONLINE -> null
         WallpaperMode.PER_SECTION -> settings.sectionWallpapers[destination.name] ?: settings.wallpaperUri
         WallpaperMode.ROTATING -> settings.rotatingWallpapers.getOrNull(rotationIndex) ?: settings.wallpaperUri
         else -> settings.wallpaperUri
     }
-    val uri = acceptedUri(raw) ?: return
+    val ctx = LocalContext.current
+    val uri: Any = if (settings.wallpaperMode == WallpaperMode.ONLINE)
+        com.mokhalad.miratvlauncher.data.OnlineWallpaperRepository(ctx).file(settings.onlineWallpaper) ?: return
+        else acceptedUri(raw) ?: return
     val alignment = if (settings.wallpaperMode == WallpaperMode.PANORAMIC) {
         BiasAlignment(2f * destination.ordinal / (MiraNavDestination.entries.size - 1) - 1f, 0f)
     } else androidx.compose.ui.Alignment.Center
@@ -133,9 +136,10 @@ fun MiraWallpaper(settings: MiraSettings, destination: MiraNavDestination, palet
 fun rememberWallpaperAccent(settings: MiraSettings, destination: MiraNavDestination): Color? {
     val context = LocalContext.current
     val raw = if (settings.wallpaperMode == WallpaperMode.PER_SECTION) settings.sectionWallpapers[destination.name] ?: settings.wallpaperUri else settings.wallpaperUri
-    val accent by produceState<Color?>(null, raw, settings.extractPaletteFromWallpaper, settings.wallpaperMode) {
+    val onlineFile = if (settings.wallpaperMode == WallpaperMode.ONLINE) com.mokhalad.miratvlauncher.data.OnlineWallpaperRepository(context).file(settings.onlineWallpaper) else null
+    val accent by produceState<Color?>(null, raw, onlineFile?.name, settings.extractPaletteFromWallpaper, settings.wallpaperMode) {
         value = if (!settings.extractPaletteFromWallpaper || settings.wallpaperMode == WallpaperMode.NONE) null else withContext(Dispatchers.IO) {
-            val uri = acceptedUri(raw) ?: return@withContext null
+            val uri = onlineFile?.let { Uri.fromFile(it) } ?: acceptedUri(raw) ?: return@withContext null
             runCatching {
                 val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }

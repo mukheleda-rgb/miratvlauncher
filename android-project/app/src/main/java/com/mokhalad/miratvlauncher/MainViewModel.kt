@@ -18,6 +18,10 @@ import com.mokhalad.miratvlauncher.device.DeviceInfoProvider
 import com.mokhalad.miratvlauncher.device.DeviceInfoSnapshot
 import com.mokhalad.miratvlauncher.device.StorageAnalyzer
 import com.mokhalad.miratvlauncher.device.StorageSummary
+import com.mokhalad.miratvlauncher.data.OnlineWallpaperRepository
+import com.mokhalad.miratvlauncher.settings.OnlineWallpaper
+import com.mokhalad.miratvlauncher.settings.WallpaperMode
+import com.mokhalad.miratvlauncher.settings.WallpaperSource
 import com.mokhalad.miratvlauncher.settings.MiraSettings
 import com.mokhalad.miratvlauncher.settings.RemoteActionType
 import com.mokhalad.miratvlauncher.settings.RemoteButtonBinding
@@ -44,6 +48,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val tvInputRepository = TvInputRepository(application, systemActions)
     private val deviceInfoProvider = DeviceInfoProvider(application)
     private val storageAnalyzer = StorageAnalyzer(application)
+    val onlineWallpapers = OnlineWallpaperRepository(application)
+    private val _wallpaperLoading = MutableStateFlow(false)
+    val wallpaperLoading = _wallpaperLoading.asStateFlow()
+    private var wallpaperJob: Job? = null
 
     val settings: StateFlow<MiraSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, MiraSettings())
@@ -119,6 +127,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     com.mokhalad.miratvlauncher.settings.CustomInputMeta(id, label.trim().take(40).ifBlank { null }, hidden = hidden))
             }
             _inputs.value = withContext(Dispatchers.IO) { tvInputRepository.loadInputs(settingsRepository.settingsFlow.first().customInputs) }
+        }
+    }
+
+    fun refreshInputs() {
+        viewModelScope.launch {
+            _inputs.value = withContext(Dispatchers.IO) { tvInputRepository.loadInputs(settingsRepository.settingsFlow.first().customInputs) }
+        }
+    }
+
+    fun refreshOnlineWallpaper(source: WallpaperSource? = null) {
+        if (wallpaperJob?.isActive == true) return
+        wallpaperJob = viewModelScope.launch {
+            _wallpaperLoading.value = true
+            try {
+                val current = settingsRepository.settingsFlow.first()
+                val selected = source ?: current.onlineWallpaperSource
+                val downloaded = onlineWallpapers.next(selected, current.onlineWallpaper?.title)
+                settingsRepository.update { it.copy(wallpaperMode = WallpaperMode.ONLINE, onlineWallpaperSource = selected, onlineWallpaper = downloaded) }
+                val updated = settingsRepository.settingsFlow.first()
+                withContext(Dispatchers.IO) {
+                    onlineWallpapers.cleanUnreferenced((updated.savedOnlineWallpapers + listOfNotNull(updated.onlineWallpaper)).map { it.fileName }.toSet())
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                _statusMessage.value = if (settings.value.languageCode == "ar") "تعذر جلب خلفية جديدة. بقيت الخلفية الحالية." else "Couldn't fetch a new wallpaper. Current wallpaper retained."
+            } finally { _wallpaperLoading.value = false }
+        }
+    }
+
+    fun saveCurrentWallpaper() {
+        viewModelScope.launch {
+            val current = settingsRepository.settingsFlow.first()
+            val asset = current.onlineWallpaper ?: return@launch
+            if (onlineWallpapers.file(asset) == null) return@launch
+            if (current.savedOnlineWallpapers.size >= 20 && current.savedOnlineWallpapers.none { it.fileName == asset.fileName }) {
+                _statusMessage.value = if (current.languageCode == "ar") "المحفوظات ممتلئة (20 صورة)" else "Saved wallpapers are full (20 images)"
+                return@launch
+            }
+            settingsRepository.update { it.copy(savedOnlineWallpapers = (it.savedOnlineWallpapers + asset).distinctBy { a -> a.fileName }) }
+            _statusMessage.value = if (current.languageCode == "ar") "تم حفظ الخلفية" else "Wallpaper saved"
+        }
+    }
+
+    fun selectSavedWallpaper(asset: OnlineWallpaper) {
+        if (onlineWallpapers.file(asset) != null) updateSettings { it.copy(wallpaperMode = WallpaperMode.ONLINE, onlineWallpaper = asset, onlineWallpaperSource = asset.source) }
+    }
+    fun forgetSavedWallpaper(asset: OnlineWallpaper) {
+        updateSettings { it.copy(savedOnlineWallpapers = it.savedOnlineWallpapers.filterNot { a -> a.fileName == asset.fileName }) }
+    }
+
+    fun saveAppOrder(order: List<String>) {
+        updateSettings { current ->
+            val complete = (order + current.manualAppOrder + _apps.value.map { it.packageName }).distinct()
+            current.copy(manualAppOrder = complete, sortOrder = com.mokhalad.miratvlauncher.settings.AppSortOrder.MANUAL)
         }
     }
 

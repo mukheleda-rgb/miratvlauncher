@@ -13,7 +13,14 @@ enum class OperationMode {
 }
 
 @Serializable
-enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING }
+enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING, ONLINE }
+
+@Serializable enum class WallpaperSource { COMMONS, OPENVERSE }
+@Serializable enum class HomeWidget { MATCHES, PRAYER, NEWS, WEATHER, DEVICE, DATE }
+@Serializable enum class WidgetSide { START, END }
+@Serializable enum class NewsSource { BBC_ARABIC, BBC_ENGLISH }
+@Serializable data class FavoriteTeam(val id: String, val name: String, val leagueId: String = "", val league: String = "")
+@Serializable data class OnlineWallpaper(val fileName: String, val title: String, val creator: String = "", val license: String = "", val page: String = "", val source: WallpaperSource = WallpaperSource.COMMONS, val capturedAt: Long = 0L)
 
 @Serializable
 enum class AppLayoutStyle {
@@ -104,6 +111,17 @@ data class MiraSettings(
     val showWeatherCard: Boolean = false,
     val showWifiStatus: Boolean = true,
     val showCurrentInput: Boolean = true,
+    val widgetsEnabled: Boolean = true,
+    val visibleWidgets: Set<HomeWidget> = setOf(HomeWidget.MATCHES, HomeWidget.PRAYER, HomeWidget.NEWS),
+    val widgetWidthPercent: Int = 30,
+    val widgetOpacity: Float = .88f,
+    val widgetSide: WidgetSide = WidgetSide.END,
+    val favoriteTeams: List<FavoriteTeam> = emptyList(),
+    val widgetCity: String = "Basra",
+    val widgetCountry: String = "Iraq",
+    val prayerMethod: Int = 3,
+    val prayerSchool: Int = 0,
+    val newsSource: NewsSource = NewsSource.BBC_ARABIC,
     val homeSectionOrder: List<String> = listOf("favorites", "recent", "inputs", "apps"),
     val hiddenHomeSections: Set<String> = emptySet(),
     val favoritePackages: List<String> = emptyList(),
@@ -127,6 +145,10 @@ data class MiraSettings(
     val hiddenQuickSettings: Set<String> = emptySet(),
     val wallpaperUri: String? = null,
     val wallpaperMode: WallpaperMode = WallpaperMode.SHARED,
+    val onlineWallpaperSource: WallpaperSource = WallpaperSource.COMMONS,
+    val onlineWallpaperIntervalMinutes: Int = 0,
+    val onlineWallpaper: OnlineWallpaper? = null,
+    val savedOnlineWallpapers: List<OnlineWallpaper> = emptyList(),
     val sectionWallpapers: Map<String, String> = emptyMap(),
     val rotatingWallpapers: List<String> = emptyList(),
     val wallpaperDimAlpha: Float = 0.45f,
@@ -187,6 +209,16 @@ fun MiraSettings.sanitized(): MiraSettings {
         overlayCornerRadiusDp = safe(overlayCornerRadiusDp, 0f, 36f, 24f),
         softwareDimmerPercent = safe(softwareDimmerPercent, 0f, .7f, 0f),
         wallpaperDimAlpha = safe(wallpaperDimAlpha, 0f, .9f, .45f),
+        widgetWidthPercent = widgetWidthPercent.coerceIn(25, 45),
+        widgetOpacity = safe(widgetOpacity, .25f, 1f, .88f),
+        widgetCity = widgetCity.trim().take(60).ifBlank { "Basra" },
+        widgetCountry = widgetCountry.trim().take(60).ifBlank { "Iraq" },
+        prayerMethod = prayerMethod.coerceIn(0, 23),
+        prayerSchool = prayerSchool.coerceIn(0, 1),
+        favoriteTeams = favoriteTeams.filter { it.id.matches(Regex("[0-9]{1,12}")) && it.name.isNotBlank() }.distinctBy { it.id }.take(12).map { it.copy(name = it.name.take(100), league = it.league.take(100), leagueId = it.leagueId.take(12)) },
+        onlineWallpaperIntervalMinutes = onlineWallpaperIntervalMinutes.coerceIn(0, 1440),
+        onlineWallpaper = onlineWallpaper?.takeIf { it.fileName.matches(Regex("wall_[0-9a-f-]+\\.jpg")) },
+        savedOnlineWallpapers = savedOnlineWallpapers.filter { it.fileName.matches(Regex("wall_[0-9a-f-]+\\.jpg")) }.distinctBy { it.fileName }.take(20),
         wallpaperBlurDp = safe(wallpaperBlurDp, 0f, 24f, 0f),
         homeSectionOrder = (homeSectionOrder.filter { it in home } + home).distinct(),
         hiddenHomeSections = hiddenHomeSections.intersect(home.toSet()),
