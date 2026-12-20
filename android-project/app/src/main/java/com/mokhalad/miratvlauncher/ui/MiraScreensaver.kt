@@ -507,7 +507,7 @@ fun MiraScreensaver(
                                         text = clockDisplay,
                                         color = lightText,
                                         fontSize = clockFontSp,
-                                        lineHeight = clockFontSp * 0.95f,
+                                        lineHeight = (clockFontSp.value * 0.95f).sp,
                                         fontWeight = FontWeight.Bold,
                                         style = androidx.compose.ui.text.TextStyle(
                                             shadow = Shadow(

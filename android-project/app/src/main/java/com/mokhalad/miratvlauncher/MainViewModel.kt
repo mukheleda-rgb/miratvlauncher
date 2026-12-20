@@ -19,6 +19,7 @@ import com.mokhalad.miratvlauncher.device.DeviceInfoSnapshot
 import com.mokhalad.miratvlauncher.device.StorageAnalyzer
 import com.mokhalad.miratvlauncher.device.StorageSummary
 import com.mokhalad.miratvlauncher.data.OnlineWallpaperRepository
+import com.mokhalad.miratvlauncher.data.displayName
 import com.mokhalad.miratvlauncher.data.supportsAutomatic
 import com.mokhalad.miratvlauncher.settings.nextRotationIndex
 import com.mokhalad.miratvlauncher.settings.OnlineWallpaper
