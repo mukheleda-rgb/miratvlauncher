@@ -22,6 +22,15 @@ android {
 
     signingConfigs {
         getByName("debug") {
+            // Explicitly use the CI-restored key; do not let AGP silently choose a different
+            // Android SDK home / default debug keystore.
+            val ciKey = System.getenv("MIRA_SIGNING_KEYSTORE")
+            if (!ciKey.isNullOrBlank()) {
+                storeFile = file(ciKey)
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
