@@ -10,6 +10,11 @@ import androidx.compose.material3.Icon
 import com.mokhalad.miratvlauncher.settings.HomeWidget
 import com.mokhalad.miratvlauncher.settings.WidgetSide
 import com.mokhalad.miratvlauncher.settings.WallpaperMode
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.mokhalad.miratvlauncher.data.wallpaperDelayMs
+import com.mokhalad.miratvlauncher.data.displayName
 import com.mokhalad.miratvlauncher.data.supportsAutomatic
 import com.mokhalad.miratvlauncher.data.AppChannels
 import com.mokhalad.miratvlauncher.data.AppChannel
@@ -128,6 +133,7 @@ fun MiraLauncherRoot(
     val storageSummary by viewModel.storageSummary.collectAsStateWithLifecycle()
     val statusMsg by viewModel.statusMessage.collectAsStateWithLifecycle()
     val loadingWallpaper by viewModel.wallpaperLoading.collectAsStateWithLifecycle()
+    val sportsKey by viewModel.sportsKey.collectAsStateWithLifecycle()
     val ar = settings.languageCode.startsWith("ar")
     val dark = isSystemInDarkTheme()
     val basePalette = remember(settings.themeId, settings.appearanceMode, dark) {
@@ -156,7 +162,7 @@ fun MiraLauncherRoot(
         val section=selectedContextSection
         val ordered=when{
             section=="manager"->managerApps
-            section=="favorites"->visibleApps.filter{it.packageName in settings.favoritePackages}
+            section=="favorites"->allVisibleApps.filter{it.packageName in settings.favoritePackages}
             section.startsWith("folder:")->settings.folders.firstOrNull{it.id==section.removePrefix("folder:")}?.packageNames.orEmpty().mapNotNull{id->visibleApps.find{it.packageName==id}}
             else->visibleApps
         }.map{it.packageName}
@@ -199,15 +205,21 @@ fun MiraLauncherRoot(
             delay(15_000L)
         }
     }
-    LaunchedEffect(settings.wallpaperMode, settings.onlineWallpaperIntervalMinutes, settings.onlineWallpaperSource, settings.onlineWallpaper?.capturedAt) {
+    val wallpaperLifecycle=LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(wallpaperLifecycle,settings.wallpaperMode, settings.onlineWallpaperIntervalMinutes, settings.onlineWallpaperSource,
+        settings.onlineWallpaper?.capturedAt,settings.onlineWallpaper?.source) {
         val interval = settings.onlineWallpaperIntervalMinutes
         if (settings.wallpaperMode != WallpaperMode.ONLINE || interval <= 0 || !settings.onlineWallpaperSource.supportsAutomatic()) return@LaunchedEffect
-        val period = interval * 60_000L
-        val age = System.currentTimeMillis() - (settings.onlineWallpaper?.capturedAt ?: 0L)
-        delay((period - age).coerceIn(0L,period))
-        viewModel.refreshOnlineWallpaper()
-        // A failed fetch leaves the previous asset and avoids retrying in a tight loop.
-        while (true) { delay(period); viewModel.refreshOnlineWallpaper() }
+        wallpaperLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // Recalculate on resume using the persisted last-success timestamp.
+            val captured=settings.onlineWallpaper?.takeIf{it.source==settings.onlineWallpaperSource}?.capturedAt ?: 0L
+            delay(wallpaperDelayMs(interval,captured,System.currentTimeMillis()))
+            while(true){
+                viewModel.refreshOnlineWallpaper(automatic=true)?.join()
+                // Success changes capturedAt and restarts this effect. Failure backs off.
+                delay((interval*60_000L).coerceIn(60_000L,5*60_000L))
+            }
+        }
     }
     val density = LocalDensity.current
     CompositionLocalProvider(LocalButtonOpacity provides settings.buttonOpacity, LocalDensity provides Density(density.density, density.fontScale * settings.bodyFontScale.coerceIn(0.85f, 1.3f))) {
@@ -258,9 +270,9 @@ fun MiraLauncherRoot(
                             TvIconAction(Icons.Default.Close,if(ar) "إخفاء" else "Dismiss",palette,{viewModel.clearStatusMessage()})
                         }
                     }
-                    if(settings.wallpaperMode==WallpaperMode.ONLINE && settings.onlineWallpaper?.source in setOf(com.mokhalad.miratvlauncher.settings.WallpaperSource.PEXELS,com.mokhalad.miratvlauncher.settings.WallpaperSource.PIXABAY)){
+                    if(settings.wallpaperMode==WallpaperMode.ONLINE && settings.onlineWallpaper != null){
                         val asset=settings.onlineWallpaper
-                        Text("${asset?.creator.orEmpty()} · ${asset?.source?.name.orEmpty()}",color=palette.textSecondary,fontSize=10.sp)
+                        Text("${asset?.creator.orEmpty()} · ${asset?.source?.displayName().orEmpty()}",color=palette.textSecondary,fontSize=10.sp)
                     }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         when (currentDest) {
@@ -269,12 +281,12 @@ fun MiraLauncherRoot(
                                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                     val widgetFraction = settings.widgetWidthPercent / 100f
                                     if(widgets && settings.widgetSide == WidgetSide.START)
-                                        HomeWidgets(settings,palette,ar,deviceInfo,Modifier.weight(widgetFraction)){widgetConfig=it}
+                                        HomeWidgets(settings,palette,ar,deviceInfo,Modifier.weight(widgetFraction),sportsKey){widgetConfig=it}
                                     HomeDashboardSection(settings,palette,visibleApps,ar,viewModel,::contextFor,{popup="layout"},
                                         Modifier.weight(if(widgets) 1f-widgetFraction else 1f),
-                                        homeQuery,{homeQuery=it},moveDraft,{moveDraft=it},::commitMove,{moveDraft=null})
+                                        homeQuery,{homeQuery=it},allVisibleApps.filter{it.packageName in settings.favoritePackages},moveDraft,{moveDraft=it},::commitMove,{moveDraft=null})
                                     if(widgets && settings.widgetSide == WidgetSide.END)
-                                        HomeWidgets(settings,palette,ar,deviceInfo,Modifier.weight(widgetFraction)){widgetConfig=it}
+                                        HomeWidgets(settings,palette,ar,deviceInfo,Modifier.weight(widgetFraction),sportsKey){widgetConfig=it}
                                 }
                             }
                             MiraNavDestination.APPS -> AppsManagerSection(settings,palette,searchQuery,{searchQuery=it},
@@ -323,6 +335,11 @@ private fun orderedForMove(apps:List<InstalledTvApp>,draft:InlineMove?):List<Ins
     return draft.order.mapNotNull{map[it]}+apps.filterNot{it.packageName in draft.order}
 }
 
+internal fun scrollingHomeSections(settings:MiraSettings):List<String> =
+    (settings.homeSectionOrder+listOf("recent","apps","folders")).distinct().filterNot{
+        it in settings.hiddenHomeSections||it=="inputs"||it=="favorites"
+    }
+
 fun tileWidth(settings:MiraSettings):Float=if(settings.appTileStyle==AppTileStyle.ICON) settings.appIconSizeDp+24f else settings.cardWidthDp
 fun tileHeight(settings:MiraSettings,listStyle:Boolean):Float=if(listStyle){
     if(settings.appTileStyle==AppTileStyle.ICON)settings.appIconSizeDp+14f else (settings.cardHeightDp*.65f).coerceAtLeast(68f)
@@ -358,7 +375,7 @@ private fun MoveStatus(draft:InlineMove,ar:Boolean,palette:MiraPalette,onConfirm
 @Composable
 private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:List<InstalledTvApp>,
     ar:Boolean,viewModel:MainViewModel,onOpenContext:(InstalledTvApp,String)->Unit,onLayout:()->Unit,
-    modifier:Modifier=Modifier,query:String,onQueryChange:(String)->Unit,draft:InlineMove?,onDraftChange:(InlineMove)->Unit,onConfirm:()->Unit,onCancel:()->Unit) {
+    modifier:Modifier=Modifier,query:String,onQueryChange:(String)->Unit,pinnedFavorites:List<InstalledTvApp>,draft:InlineMove?,onDraftChange:(InlineMove)->Unit,onConfirm:()->Unit,onCancel:()->Unit) {
     BoxWithConstraints(modifier.fillMaxHeight()) {
         val columns=homeColumns(settings,maxWidth.value)
         val rowLayout=settings.layoutStyle==AppLayoutStyle.HORIZONTAL_ROWS
@@ -368,16 +385,16 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
             value=if(settings.showAppChannels) runCatching{AppChannels.load(context)}.getOrDefault(emptyList()) else emptyList()
         }
         val gap=settings.itemSpacingDp.dp
-        val favorites=apps.filter{it.packageName in settings.favoritePackages}
+        val favorites=pinnedFavorites
         val recent=apps.filter{it.lastUsedTime>0}.sortedByDescending{it.lastUsedTime}.take(8)
         val folders=settings.folders.map{folder->folder.id to folder.packageNames.mapNotNull{id->apps.find{it.packageName==id}}}.filter{it.second.isNotEmpty()}
-        val sections=(settings.homeSectionOrder+listOf("favorites","recent","apps","folders")).distinct().filterNot{it in settings.hiddenHomeSections||it=="inputs"}
+        val sections=scrollingHomeSections(settings)
         val movingColumns=if(draft?.section=="apps"&&!rowLayout)columns else (draft?.order?.size ?: 1).coerceAtLeast(1)
         val state=rememberLazyGridState()
         // Account for headers and full-span rows before the selected tile. Lazy grid
         // only composes visible cells; scroll to a new position before requesting focus.
         val appStart=sections.takeWhile{it!="apps"}.sumOf { section->
-            when(section){"favorites"->if(favorites.isNotEmpty())1 else 0;"recent"->if(recent.isNotEmpty())1 else 0;"folders"->folders.size;else->0}
+            when(section){"recent"->if(recent.isNotEmpty())1 else 0;"folders"->folders.size;else->0}
         }+1
         LaunchedEffect(draft?.section,draft?.index,columns){
             if(draft?.section=="apps"&&!rowLayout&&draft.index>=0){
@@ -393,14 +410,15 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
                     TvIconAction(when(settings.layoutStyle){AppLayoutStyle.LIST->Icons.Default.ViewList;AppLayoutStyle.HORIZONTAL_ROWS->Icons.Default.ViewStream;else->Icons.Default.GridView},if(ar)"طريقة العرض" else "App layout",palette,onLayout)
                 }
             }else MoveStatus(draft,ar,palette,onConfirm,onCancel)
+            // Favorites live outside the vertically scrolling grid; horizontal scrolling and inline moving stay intact.
+            if(favorites.isNotEmpty()&&"favorites" !in settings.hiddenHomeSections){
+                HomeAppRow(if(ar)"التطبيقات المفضلة" else "Favorites",favorites,settings,palette,viewModel,{onOpenContext(it,"favorites")},
+                    draft?.takeIf{it.section=="favorites"},onDraftChange,onConfirm)
+            }
             LazyVerticalGrid(columns=GridCells.Fixed(columns),state=state,modifier=Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement=Arrangement.spacedBy(gap),verticalArrangement=Arrangement.spacedBy(gap),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)){
                 sections.forEach{section->
                     when(section){
-                        "favorites"->if(favorites.isNotEmpty())item(key="favorites",span={GridItemSpan(maxLineSpan)}){
-                            HomeAppRow(if(ar)"التطبيقات المفضلة" else "Favorites",favorites,settings,palette,viewModel,{onOpenContext(it,"favorites")},
-                                draft?.takeIf{it.section=="favorites"},onDraftChange,onConfirm)
-                        }
                         "recent"->if(recent.isNotEmpty())item(key="recent",span={GridItemSpan(maxLineSpan)}){
                             HomeAppRow(if(ar)"المستخدمة مؤخراً" else "Recently used",recent,settings,palette,viewModel,{onOpenContext(it,"recent")})
                         }

@@ -1,0 +1,56 @@
+package com.mokhalad.miratvlauncher
+
+import com.mokhalad.miratvlauncher.data.*
+import com.mokhalad.miratvlauncher.settings.*
+import com.mokhalad.miratvlauncher.ui.scrollingHomeSections
+import org.junit.Assert.*
+import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
+
+class Dashboard16Test {
+    @Test fun newProvidersDoNotNeedAccountsAndOldSettingsMigrate() {
+        assertEquals(7,WallpaperSource.direct.size)
+        assertTrue(WallpaperSource.direct.all{it.supportsAutomatic()})
+        assertFalse(WallpaperSource.PEXELS.supportsAutomatic())
+        assertFalse(WallpaperSource.PIXABAY.supportsAutomatic())
+        assertFalse(WallpaperSource.GOOGLE_PHOTOS.supportsAutomatic())
+        val migrated=MiraSettings(onlineWallpaperSource=WallpaperSource.PIXABAY,onlineWallpaperIntervalMinutes=15).sanitized()
+        assertEquals(WallpaperSource.BING,migrated.onlineWallpaperSource)
+        assertEquals(15,migrated.onlineWallpaperIntervalMinutes)
+        assertTrue(openLicense("CC BY-SA 4.0"))
+        assertFalse(openLicense("CC BY-NC 4.0"))
+        assertFalse(openLicense("All rights reserved"))
+    }
+    @Test fun timerMeasuresFromLastSuccessfulDownload() {
+        assertEquals(0L,wallpaperDelayMs(5,0,900000))
+        assertEquals(240000L,wallpaperDelayMs(5,100000,160000))
+        assertEquals(0L,wallpaperDelayMs(5,100000,900000))
+        assertEquals(Long.MAX_VALUE,wallpaperDelayMs(0,100000,900000))
+        assertEquals(60000L,wallpaperDelayMs(1,200000,100000))
+    }
+    @Test fun currentSeasonSnapshotsContainAllTeamsAndSyntheticIdsPersist() {
+        val date=LocalDate.of(2026,12,20)
+        for(league in openLeagues) {
+            val teams=rosterFromMatches(league,cachedOpenRoster(league,date),emptyList())
+            assertEquals(league.name,league.count,teams.size)
+            assertEquals(12,MiraSettings(favoriteTeams=teams.take(12)).sanitized().favoriteTeams.size)
+        }
+        val league=openLeagues.first()
+        val teams=rosterFromMatches(league,cachedOpenRoster(league,date),listOf(FavoriteTeam("1","Arsenal",badge="https://example.org/arsenal.png")))
+        assertEquals("https://example.org/arsenal.png",teams.first{it.name=="Arsenal FC"}.badge)
+        assertTrue(sameFavoriteTeam(teams.first{it.name=="Arsenal FC"},FavoriteTeam("1","Arsenal","4328","English Premier League")))
+        assertTrue(cachedOpenRoster(league,date.plusYears(1)).isEmpty())
+    }
+    @Test fun fallbackFixtureUsesLeagueTimezoneAndSelectedClub() {
+        val league=openLeagues.first()
+        val day=LocalDate.of(2026,12,20)
+        val team=FavoriteTeam(openTeamId(league.code,"Arsenal FC"),"Arsenal FC","of:en.1",league.name)
+        val result=OpenFootball.todaysFixtures(league,listOf(OpenMatch(day,"20:00","Arsenal FC","Chelsea FC",""),OpenMatch(day,"12:00","Coventry City FC","Leeds United FC","")),listOf(team),day,ZoneId.of("Asia/Baghdad"))
+        assertEquals(1,result.size);assertEquals("23:00",result.first().time)
+    }
+    @Test fun favoritesNeverBelongToScrollingSections() {
+        val s=MiraSettings(homeSectionOrder=listOf("recent","apps","favorites","folders","inputs"),hiddenHomeSections=setOf("folders"))
+        assertEquals(listOf("recent","apps"),scrollingHomeSections(s))
+    }
+}

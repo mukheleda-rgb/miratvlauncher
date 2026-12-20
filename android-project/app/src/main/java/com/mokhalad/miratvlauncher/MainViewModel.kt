@@ -54,6 +54,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _wallpaperLoading = MutableStateFlow(false)
     val wallpaperLoading = _wallpaperLoading.asStateFlow()
     private var wallpaperJob: Job? = null
+    private val sportsCredential=java.io.File(application.noBackupFilesDir,"sportsdb_key")
+    private val _sportsKey=MutableStateFlow(runCatching{sportsCredential.readText()}.getOrDefault(""))
+    val sportsKey=_sportsKey.asStateFlow()
+    fun setSportsKey(key:String){
+        val clean=key.trim()
+        if(clean.isNotBlank()&&!clean.matches(Regex("[A-Za-z0-9_-]{1,100}")))return
+        runCatching{sportsCredential.writeText(clean)}.onSuccess{_sportsKey.value=clean}
+    }
 
     val settings: StateFlow<MiraSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, MiraSettings())
@@ -138,50 +146,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** A short wallpaper press never opens settings. For import-only providers, rotate saved images. */
+    /** A short press fetches a fresh online image, never a file picker. */
     fun nextWallpaper() {
         if(wallpaperJob?.isActive == true) return
         val current=settings.value
         if(current.wallpaperMode==WallpaperMode.ROTATING && current.rotatingWallpapers.isNotEmpty()){
             updateSettings{it.copy(wallpaperRotationIndex=nextRotationIndex(it.wallpaperRotationIndex,it.rotatingWallpapers.size))}
-        }else if(current.onlineWallpaperSource.supportsAutomatic()){
-            refreshOnlineWallpaper()
-        }else{
-            viewModelScope.launch{
-                val selected=settingsRepository.settingsFlow.first()
-                val candidates=withContext(Dispatchers.IO){
-                    (selected.savedOnlineWallpapers+listOfNotNull(selected.onlineWallpaper))
-                        .distinctBy{it.fileName}.filter{it.source==selected.onlineWallpaperSource && onlineWallpapers.file(it)!=null}
-                }
-                val next=candidates.getOrNull(nextRotationIndex(candidates.indexOfFirst{it.fileName==selected.onlineWallpaper?.fileName},candidates.size))
-                if(next!=null && next.fileName!=selected.onlineWallpaper?.fileName)selectSavedWallpaper(next)
-                else _statusMessage.value=if(selected.languageCode=="ar")"لا توجد صورة تالية لهذا المصدر. اضغط مطولاً لإدارة الصور المحفوظة أو اختيار مصدر تلقائي." else "No next image for this source. Long press to manage saved images or select an automatic provider."
-            }
-        }
+        }else refreshOnlineWallpaper()
     }
 
-    fun refreshOnlineWallpaper(source: WallpaperSource? = null) {
-        if (wallpaperJob?.isActive == true) return
+    /** Persist the desired source before fetching so the scheduler can recover from outages.
+     * Timer ticks never turn local wallpapers back into online mode. */
+    fun refreshOnlineWallpaper(source: WallpaperSource? = null, automatic:Boolean=false):Job? {
+        if (wallpaperJob?.isActive == true) return wallpaperJob
         wallpaperJob = viewModelScope.launch {
             _wallpaperLoading.value = true
             try {
                 val current = settingsRepository.settingsFlow.first()
                 val selected = source ?: current.onlineWallpaperSource
-                if(selected in setOf(WallpaperSource.PEXELS,WallpaperSource.PIXABAY) && onlineWallpapers.apiKey(selected).isBlank()){
-                    _statusMessage.value=if(current.languageCode=="ar")"أضف مفتاح API لمصدر ${selected.name} من قائمة الخلفيات (ضغط مطول)." else "Add the ${selected.name} API key in wallpaper settings (long press)."
-                    return@launch
+                if(automatic && current.wallpaperMode!=WallpaperMode.ONLINE)return@launch
+                if(!selected.supportsAutomatic())return@launch
+                if(!automatic)settingsRepository.update { it.copy(wallpaperMode=WallpaperMode.ONLINE,onlineWallpaperSource=selected) }
+                val downloaded = onlineWallpapers.next(selected, current.onlineWallpaper?.takeIf{it.source==selected}?.title)
+                // Don't overwrite a local wallpaper, or a source changed while the request was active.
+                settingsRepository.update {
+                    if(it.wallpaperMode==WallpaperMode.ONLINE && it.onlineWallpaperSource==selected)
+                        it.copy(onlineWallpaper=downloaded)
+                    else it
                 }
-                val downloaded = onlineWallpapers.next(selected, current.onlineWallpaper?.title)
-                settingsRepository.update { it.copy(wallpaperMode = WallpaperMode.ONLINE, onlineWallpaperSource = downloaded.source, onlineWallpaper = downloaded) }
                 val updated = settingsRepository.settingsFlow.first()
                 withContext(Dispatchers.IO) {
+                    if(updated.onlineWallpaper?.fileName!=downloaded.fileName)onlineWallpapers.file(downloaded)?.delete()
                     onlineWallpapers.cleanUnreferenced((updated.savedOnlineWallpapers + listOfNotNull(updated.onlineWallpaper)).map { it.fileName }.toSet())
                 }
+                if(!automatic)_statusMessage.value=null
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
-                _statusMessage.value = if (settings.value.languageCode == "ar") "تعذر جلب خلفية جديدة. بقيت الخلفية الحالية." else "Couldn't fetch a new wallpaper. Current wallpaper retained."
+                if(!automatic)_statusMessage.value = if (settings.value.languageCode == "ar") "تعذر جلب صورة جديدة؛ بقيت الخلفية الحالية. أعد المحاولة أو اختر مصدراً آخر." else "No new image available; current wallpaper retained. Retry or choose another source."
             } finally { _wallpaperLoading.value = false }
         }
+        return wallpaperJob
     }
 
     fun importProviderImage(uri: android.net.Uri, source: WallpaperSource) {
@@ -215,7 +219,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectSavedWallpaper(asset: OnlineWallpaper) {
-        if (onlineWallpapers.file(asset) != null) updateSettings { it.copy(wallpaperMode = WallpaperMode.ONLINE, onlineWallpaper = asset.copy(capturedAt = System.currentTimeMillis()), onlineWallpaperSource = asset.source) }
+        if (onlineWallpapers.file(asset) != null) updateSettings { it.copy(wallpaperMode = WallpaperMode.ONLINE, onlineWallpaper = asset.copy(capturedAt = System.currentTimeMillis()), onlineWallpaperSource = if(asset.source.supportsAutomatic())asset.source else it.onlineWallpaperSource, onlineWallpaperIntervalMinutes=0) }
     }
     fun forgetSavedWallpaper(asset: OnlineWallpaper) {
         updateSettings { it.copy(savedOnlineWallpapers = it.savedOnlineWallpapers.filterNot { a -> a.fileName == asset.fileName }) }

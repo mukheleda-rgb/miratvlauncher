@@ -185,8 +185,9 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
         }
         item {
             Heading(l("ترتيب أقسام الرئيسية", "Home section order"), palette)
-            OrderedControls((settings.homeSectionOrder + listOf("favorites", "recent", "apps", "folders")).distinct().filterNot { it == "inputs" }, settings.hiddenHomeSections,
-                onOrder = { order -> update { it.copy(homeSectionOrder = order) } },
+            Toggle(l("عرض صف المفضلة الثابت","Show pinned favorites"),"favorites" !in settings.hiddenHomeSections){update{it.copy(hiddenHomeSections=if("favorites" in it.hiddenHomeSections)it.hiddenHomeSections-"favorites" else it.hiddenHomeSections+"favorites")}}
+            OrderedControls((settings.homeSectionOrder + listOf("recent", "apps", "folders")).distinct().filterNot { it == "inputs" || it=="favorites" }, settings.hiddenHomeSections,
+                onOrder = { order -> update { it.copy(homeSectionOrder = listOf("favorites")+order) } },
                 onHidden = { hidden -> update { it.copy(hiddenHomeSections = hidden) } })
         }
         item {
@@ -348,7 +349,7 @@ private fun Heading(text: String, palette: MiraPalette) {
     Text(text, color = palette.primary, fontSize = 20.sp, modifier = Modifier.padding(bottom = 6.dp))
 }
 @Composable
-private fun <T> Choices(values: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+internal fun <T> Choices(values: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 5.dp)) {
         items(values) { value -> Button(onClick = { onSelect(value) }) { Text((if (value == selected) "✓ " else "") + label(value)) } }
     }

@@ -8,6 +8,12 @@ import android.text.Html
 import android.util.Xml
 import com.mokhalad.miratvlauncher.settings.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.json.JSONArray
@@ -26,7 +32,7 @@ import java.util.UUID
 /** HTTPS only, bounded responses, no authentication/cookies, no precise location. */
 internal object PublicHttp {
     fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
-    fun bytes(address: String, maxBytes: Int = 2 * 1024 * 1024, authorization: String? = null): ByteArray {
+    fun bytes(address: String, maxBytes: Int = 2 * 1024 * 1024): ByteArray {
         var current = URL(address)
         repeat(5) {
             require(current.protocol == "https" && current.userInfo == null) { "HTTPS required" }
@@ -35,9 +41,8 @@ internal object PublicHttp {
                 c.connectTimeout = 9000
                 c.readTimeout = 12000
                 c.instanceFollowRedirects = false
-                c.setRequestProperty("User-Agent", "MIRA-TV-Launcher/1.3 (personal TV dashboard; github.com/mukheleda-rgb/miratvlauncher)")
+                c.setRequestProperty("User-Agent", "MIRA-TV-Launcher/1.6 (personal TV dashboard; github.com/mukheleda-rgb/miratvlauncher)")
                 c.setRequestProperty("Accept", "*/*")
-                if (authorization != null && current.host == "api.pexels.com") c.setRequestProperty("Authorization", authorization)
                 val status = c.responseCode
                 if (status in 300..399) {
                     current = URL(current, c.getHeaderField("Location") ?: error("Missing redirect"))
@@ -67,7 +72,7 @@ private fun JSONArray?.objects(): List<JSONObject> =
     if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 private fun JSONObject.clean(key: String): String = optString(key).takeUnless { it == "null" }.orEmpty()
 private fun cleanHtml(text: String) = Html.fromHtml(text, Html.FROM_HTML_MODE_LEGACY).toString().trim().take(240)
-private data class WallpaperCandidate(val url: String, val title: String, val creator: String, val license: String, val page: String)
+internal data class WallpaperCandidate(val url: String, val title: String, val creator: String, val license: String, val page: String, val assetManifest: Boolean = false)
 
 class OnlineWallpaperRepository(private val context: Context) {
     private val folder = File(context.filesDir, "online-wallpapers")
@@ -75,15 +80,6 @@ class OnlineWallpaperRepository(private val context: Context) {
         val name = asset?.fileName ?: return null
         if (!name.matches(Regex("wall_[0-9a-f-]+\\.jpg"))) return null
         return File(folder, name).takeIf { it.isFile && it.length() > 0 }
-    }
-    private fun credentialFile(source: WallpaperSource) = File(context.noBackupFilesDir,"wallpaper_key_${source.name}")
-    fun apiKey(source: WallpaperSource):String = runCatching{credentialFile(source).readText()}.getOrDefault("")
-    fun setApiKey(source: WallpaperSource,key:String) {
-        val value=key.trim()
-        if(value!=apiKey(source)){
-            credentialFile(source).writeText(value)
-            File(context.cacheDir,"wallpaper_${source.name}.json").delete()
-        }
     }
     suspend fun importImage(uri: Uri, source: WallpaperSource): OnlineWallpaper = withContext(Dispatchers.IO) {
         val raw = context.contentResolver.openInputStream(uri)?.use { input ->
@@ -111,15 +107,32 @@ class OnlineWallpaperRepository(private val context: Context) {
     suspend fun next(source: WallpaperSource, excludedTitle: String?): OnlineWallpaper = withContext(Dispatchers.IO) {
         val candidates = when (source) {
             WallpaperSource.NASA_EPIC -> nasaEpic()
-            WallpaperSource.PIXABAY -> pixabay()
-            WallpaperSource.PEXELS -> pexels()
-            else -> error("Choose or import an image from this source")
-        }.filter { it.title != excludedTitle }.shuffled()
+            WallpaperSource.BING -> bing()
+            WallpaperSource.NASA_IMAGES -> nasaImages()
+            WallpaperSource.COMMONS -> commons()
+            WallpaperSource.OPENVERSE -> openverse()
+            WallpaperSource.ART_INSTITUTE -> artInstitute()
+            WallpaperSource.MET_MUSEUM -> metMuseum()
+            else -> error("No supported direct image API")
+        }.distinctBy { it.title }.let { images ->
+            // Bing is a dated archive; advance through it in order instead of repeating randomly.
+            if(source==WallpaperSource.BING) {
+                val start=images.indexOfFirst{it.title==excludedTitle}
+                (images.drop(start+1)+images.take((start+1).coerceAtLeast(0))).filter{it.title!=excludedTitle}
+            } else images.filter { it.title != excludedTitle }.shuffled()
+        }
         require(candidates.isNotEmpty()) { "No new licensed images found" }
         var last: Exception? = null
         for (candidate in candidates.take(5)) {
             try {
-                val raw = PublicHttp.bytes(candidate.url, 12 * 1024 * 1024)
+                val imageUrl=if(candidate.assetManifest) {
+                    val manifest=JSONArray(PublicHttp.bytes(candidate.url).toString(Charsets.UTF_8))
+                    val urls=(0 until manifest.length()).map{manifest.optString(it).replaceFirst("http://","https://")}
+                        .filter{it.startsWith("https://images-assets.nasa.gov/")}
+                    urls.firstOrNull{it.endsWith("~medium.jpg",true)} ?: urls.firstOrNull{it.endsWith("~large.jpg",true)}
+                    ?: error("No compatible NASA image")
+                } else candidate.url
+                val raw = PublicHttp.bytes(imageUrl, 12 * 1024 * 1024)
                 return@withContext storeImage(raw,candidate,source)
             } catch (e: Exception) { last = e }
         }
@@ -129,29 +142,92 @@ class OnlineWallpaperRepository(private val context: Context) {
         // Called after settings have been committed; never remove explicitly saved images.
         folder.listFiles()?.filter { it.name.startsWith("wall_") && it.name !in keep && System.currentTimeMillis() - it.lastModified() > 60_000 }?.forEach { it.delete() }
     }
-    private fun stockMetadata(source: WallpaperSource, load: ()->JSONObject): JSONObject {
+    private fun stockMetadata(source: WallpaperSource, ttl:Long=24*60*60_000L, load: ()->JSONObject): JSONObject {
         val cache=File(context.cacheDir,"wallpaper_${source.name}.json")
-        if(cache.isFile && System.currentTimeMillis()-cache.lastModified()<24*60*60_000L) {
+        if(cache.isFile && System.currentTimeMillis()-cache.lastModified()<ttl) {
             runCatching { JSONObject(cache.readText()) }.getOrNull()?.let { return it }
         }
-        return load().also { cache.writeText(it.toString()) }
+        return try{load().also { cache.writeText(it.toString()) }}
+            catch(e:Exception){runCatching{JSONObject(cache.readText())}.getOrNull() ?: throw e}
     }
-    private fun pixabay(): List<WallpaperCandidate> {
-        val key=apiKey(WallpaperSource.PIXABAY); require(key.isNotBlank()) {"Pixabay API key required"}
-        return stockMetadata(WallpaperSource.PIXABAY) {
-            PublicHttp.json("https://pixabay.com/api/?key=${PublicHttp.enc(key)}&q=landscape&image_type=photo&orientation=horizontal&safesearch=true&min_width=1200&per_page=60")
-        }.optJSONArray("hits").objects().mapNotNull { row ->
-            val url=row.clean("largeImageURL").takeIf{it.startsWith("https://pixabay.com/")||it.startsWith("https://cdn.pixabay.com/")} ?: return@mapNotNull null
-            WallpaperCandidate(url,row.clean("tags").take(100)+" · "+row.clean("id"),row.clean("user"),"Pixabay Content License",row.clean("pageURL"))
+    private fun commons():List<WallpaperCandidate> = stockMetadata(WallpaperSource.COMMONS,6*60*60_000L){
+        val query=listOf("mountain landscape","night sky","ocean landscape","forest landscape","abstract art").random()
+        PublicHttp.json("https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=30&gsrsearch=${PublicHttp.enc(query+" filetype:bitmap")}&prop=imageinfo&iiprop=url%7Csize%7Cmime%7Cextmetadata&iiurlwidth=1920")
+    }.optJSONObject("query")?.optJSONObject("pages")?.let{pages->
+        pages.keys().asSequence().mapNotNull{key->
+            val page=pages.optJSONObject(key)?:return@mapNotNull null
+            val info=page.optJSONArray("imageinfo").objects().firstOrNull()?:return@mapNotNull null
+            val meta=info.optJSONObject("extmetadata")?:return@mapNotNull null
+            fun field(name:String)=meta.optJSONObject(name)?.clean("value").orEmpty()
+            val license=field("LicenseShortName")
+            val url=info.clean("thumburl").ifBlank{info.clean("url")}
+            val credit=cleanHtml(field("Artist"))
+            if(!url.startsWith("https://upload.wikimedia.org/") || field("NonFree").equals("true",true) ||
+                !openLicense(license) || info.optInt("width")<1000 || info.optInt("width")<info.optInt("height") ||
+                (license.startsWith("CC BY",true)&&credit.isBlank()))return@mapNotNull null
+            WallpaperCandidate(url,page.clean("title").removePrefix("File:"),credit,license,info.clean("descriptionurl"))
+        }.toList()
+    }.orEmpty()
+    private fun openverse():List<WallpaperCandidate> = stockMetadata(WallpaperSource.OPENVERSE,6*60*60_000L){
+        val query=listOf("mountain landscape","space nebula","abstract painting","forest landscape","ocean sunset").random()
+        PublicHttp.json("https://api.openverse.org/v1/images/?q=${PublicHttp.enc(query)}&license=cc0,pdm,by,by-sa&mature=false&page_size=50")
+    }.optJSONArray("results").objects().mapNotNull{row->
+        val license=row.clean("license")
+        val url=row.clean("url")
+        val host=runCatching{URL(url).host}.getOrDefault("")
+        // Only known public image CDNs, not arbitrary third-party links.
+        if(!url.startsWith("https://") || host !in setOf("upload.wikimedia.org","live.staticflickr.com","images-assets.nasa.gov",
+                "images.metmuseum.org","images.artic.edu") || license !in setOf("cc0","pdm","by","by-sa") ||
+            row.optBoolean("mature") || row.optInt("width")<1000 || row.optInt("width")<row.optInt("height"))return@mapNotNull null
+        val author=row.clean("creator")
+        if(license.startsWith("by")&&author.isBlank())return@mapNotNull null
+        WallpaperCandidate(url,row.clean("title").take(120)+" · "+row.clean("id").take(8),author,
+            "CC "+license.uppercase()+" "+row.clean("license_version"),row.clean("foreign_landing_url"))
+    }
+    private fun artInstitute():List<WallpaperCandidate> = stockMetadata(WallpaperSource.ART_INSTITUTE,12*60*60_000L){
+        PublicHttp.json("https://api.artic.edu/api/v1/artworks/search?q=landscape&query%5Bterm%5D%5Bis_public_domain%5D=true&limit=60&fields=id,title,image_id,artist_title,is_public_domain,thumbnail")
+    }.optJSONArray("data").objects().mapNotNull{row->
+        val id=row.clean("image_id")
+        val thumb=row.optJSONObject("thumbnail")
+        if(!row.optBoolean("is_public_domain")||!id.matches(Regex("[a-f0-9-]{20,64}"))||
+            (thumb!=null&&thumb.optInt("width")<thumb.optInt("height")))return@mapNotNull null
+        WallpaperCandidate("https://www.artic.edu/iiif/2/$id/full/1686,/0/default.jpg",row.clean("title")+" · "+row.clean("id"),
+            row.clean("artist_title"),"Public domain · Art Institute of Chicago","https://www.artic.edu/artworks/${row.clean("id")}")
+    }
+    private fun metMuseum():List<WallpaperCandidate> {
+        val ids=stockMetadata(WallpaperSource.MET_MUSEUM,24*60*60_000L){
+            PublicHttp.json("https://collectionapi.metmuseum.org/public/collection/v1.1/search?hasImages=true&q=landscape&limit=100")
+        }.optJSONArray("objectIDs") ?: return emptyList()
+        return (0 until ids.length()).map{ids.optInt(it)}.filter{it>0}.shuffled().take(6).mapNotNull{id->
+            runCatching{
+                val row=PublicHttp.json("https://collectionapi.metmuseum.org/public/collection/v1/objects/$id")
+                val url=row.clean("primaryImageSmall").ifBlank{row.clean("primaryImage")}
+                if(!row.optBoolean("isPublicDomain") || !url.startsWith("https://images.metmuseum.org/"))return@runCatching null
+                WallpaperCandidate(url,row.clean("title")+" · $id",row.clean("artistDisplayName"),"CC0 · The Metropolitan Museum of Art",row.clean("objectURL"))
+            }.getOrNull()
         }
     }
-    private fun pexels(): List<WallpaperCandidate> {
-        val key=apiKey(WallpaperSource.PEXELS); require(key.isNotBlank()) {"Pexels API key required"}
-        return stockMetadata(WallpaperSource.PEXELS) {
-            JSONObject(PublicHttp.bytes("https://api.pexels.com/v1/search?query=landscape&orientation=landscape&per_page=60",authorization=key).toString(Charsets.UTF_8))
-        }.optJSONArray("photos").objects().mapNotNull { row ->
-            val url=row.optJSONObject("src")?.clean("large2x")?.takeIf{it.startsWith("https://images.pexels.com/")} ?: return@mapNotNull null
-            WallpaperCandidate(url,row.clean("alt").take(100)+" · "+row.clean("id"),row.clean("photographer"),"Pexels License",row.clean("url"))
+    private fun bing(): List<WallpaperCandidate> = bingCandidates(
+        stockMetadata(WallpaperSource.BING,60*60_000L) {
+            PublicHttp.json("https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-US")
+        }
+    )
+    private fun nasaImages(): List<WallpaperCandidate> {
+        // NASA's official public archive, without an API key. Restrict to NASA/GSFC/JPL
+        // Earth and space subjects and avoid explicitly copyrighted third-party material.
+        return stockMetadata(WallpaperSource.NASA_IMAGES,6*60*60_000L) {
+            val query=listOf("Earth from space","nebula","galaxy","Saturn","Earth satellite").random()
+            PublicHttp.json("https://images-api.nasa.gov/search?q=${PublicHttp.enc(query)}&media_type=image&page_size=50")
+        }.optJSONObject("collection")?.optJSONArray("items").objects().mapNotNull { row ->
+            val data=row.optJSONArray("data").objects().firstOrNull() ?: return@mapNotNull null
+            val id=data.clean("nasa_id")
+            val desc=data.clean("description")
+            val credit=data.clean("photographer").ifBlank{data.clean("secondary_creator")}
+            if(id.isBlank() || data.clean("center") !in setOf("GSFC","JPL","HQ","JSC","MSFC","LARC","ARC") ||
+                listOf(desc,credit).any{it.contains("copyright",true)||it.contains("all rights reserved",true)||it.contains("©")})return@mapNotNull null
+            val url=row.clean("href").replaceFirst("http://","https://").takeIf{it.startsWith("https://images-assets.nasa.gov/")} ?: return@mapNotNull null
+            WallpaperCandidate(url,data.clean("title").take(110)+" · "+id,credit.ifBlank{"NASA"}, "NASA media usage guidelines",
+                "https://images.nasa.gov/details/${PublicHttp.enc(id)}",true)
         }
     }
     private fun nasaEpic(): List<WallpaperCandidate> {
@@ -188,15 +264,37 @@ data class NewsHeadline(val title: String, val link: String)
 data class WeatherSnapshot(val temperature: String, val descriptionCode: Int, val city: String)
 
 object DashboardFeeds {
-    private const val sports = "https://www.thesportsdb.com/api/v1/json/123"
+    private fun sports(key:String):String = "https://www.thesportsdb.com/api/v1/json/"+key.takeIf{it.matches(Regex("[A-Za-z0-9_-]{1,100}"))}.orEmpty().ifBlank{"123"}
     private fun team(row:JSONObject)=FavoriteTeam(row.clean("idTeam"),row.clean("strTeam"),row.clean("idLeague"),row.clean("strLeague"),row.clean("strBadge").ifBlank{row.clean("strTeamBadge")})
-    suspend fun leagues(): List<SportsLeague> = withContext(Dispatchers.IO) {
-        PublicHttp.json("$sports/all_leagues.php").optJSONArray("leagues").objects().filter{it.clean("strSport").equals("Soccer",true)}
-            .map{SportsLeague(it.clean("idLeague"),it.clean("strLeague"),it.clean("strLeagueAlternate"))}.filter{it.id.matches(Regex("[0-9]+"))&&it.name.isNotBlank()}.sortedBy{it.name}
+    private suspend fun <T> attempt(load:suspend()->T):T?=try{load()}catch(c:CancellationException){throw c}catch(_:Exception){null}
+    suspend fun leagues(apiKey:String=""): List<SportsLeague> = withContext(Dispatchers.IO) {
+        val base=attempt{
+            PublicHttp.json("${sports(apiKey)}/all_leagues.php").optJSONArray("leagues").objects().filter{it.clean("strSport").equals("Soccer",true)}
+                .map{SportsLeague(it.clean("idLeague"),it.clean("strLeague"),it.clean("strLeagueAlternate"))}
+                .filter{it.id.matches(Regex("[0-9]+"))&&it.name.isNotBlank()}
+        }.orEmpty()
+        (base+openLeagues.filter{open->base.none{openLeagueFor(it.id,it.name)?.code==open.code}}.map{it.asLeague()}).distinctBy{it.id}.sortedBy{it.name}
     }
-    suspend fun leagueTeams(league: SportsLeague):List<FavoriteTeam> = withContext(Dispatchers.IO) {
-        PublicHttp.json("$sports/search_all_teams.php?l=${PublicHttp.enc(league.name)}").optJSONArray("teams").objects()
-            .map{team(it).copy(leagueId=league.id,league=league.name)}.filter{it.id.isNotBlank()&&it.name.isNotBlank()}.sortedBy{it.name}
+    data class TeamDirectory(val teams:List<FavoriteTeam>,val fullRoster:Boolean,val openData:Boolean)
+    suspend fun leagueTeams(league: SportsLeague,apiKey:String=""):TeamDirectory = coroutineScope {
+        val open=openLeagueFor(league.id,league.name)
+        val remote=async(Dispatchers.IO){
+            attempt {
+                PublicHttp.json("${sports(apiKey)}/search_all_teams.php?l=${PublicHttp.enc(league.name)}").optJSONArray("teams").objects()
+                    .map{team(it).copy(leagueId=league.id,league=league.name)}.filter{it.id.isNotBlank()&&it.name.isNotBlank()}.distinctBy{it.id}.sortedBy{it.name}
+            }
+        }
+        val official=async{if(open!=null)attempt{OpenFootball.matches(open)}else null}
+        val remoteTeams=remote.await()
+        val data=official.await() ?: open?.let{cachedOpenRoster(it).takeIf{rows->rows.isNotEmpty()}}
+        val roster=if(open!=null&&data!=null)rosterFromMatches(open,data,remoteTeams.orEmpty(),league.id)else emptyList()
+        if(open!=null&&roster.size>=open.count)TeamDirectory(roster,true,true)
+        else {
+            if(remoteTeams==null&&data==null)error("No roster source available")
+            // Preserve partial source data, but do not call it a complete roster.
+            val merged=(roster+remoteTeams.orEmpty()).distinctBy{teamKey(it.name)}.sortedBy{it.name}
+            TeamDirectory(merged,false,roster.isNotEmpty())
+        }
     }
     suspend fun detectCity():DetectedCity = withContext(Dispatchers.IO) {
         val row=PublicHttp.json("https://ipapi.co/json/")
@@ -204,32 +302,63 @@ object DashboardFeeds {
         require(city.isNotBlank()&&country.isNotBlank()){"City unavailable"}
         DetectedCity(city,country)
     }
-    suspend fun searchTeams(query: String): List<FavoriteTeam> = withContext(Dispatchers.IO) {
-        if (query.trim().length < 2) return@withContext emptyList()
-        PublicHttp.json("$sports/searchteams.php?t=${PublicHttp.enc(query.trim())}").optJSONArray("teams").objects()
-            .filter { it.clean("strSport").equals("Soccer", true) }.take(25)
-            .map { team(it) }
-            .filter { it.id.isNotBlank() && it.name.isNotBlank() }
+    suspend fun searchTeams(query: String,apiKey:String=""): List<FavoriteTeam> = coroutineScope {
+        if (query.trim().length < 2) return@coroutineScope emptyList()
+        val key=teamKey(query)
+        val remote=async(Dispatchers.IO){attempt{
+            PublicHttp.json("${sports(apiKey)}/searchteams.php?t=${PublicHttp.enc(query.trim())}").optJSONArray("teams").objects()
+                .filter { it.clean("strSport").equals("Soccer", true) }.map{team(it)}
+                .filter { it.id.isNotBlank() && it.name.isNotBlank() }
+        }}
+        val open= openLeagues.map { competition -> async {
+            attempt{rosterFromMatches(competition,OpenFootball.matches(competition),emptyList())} ?: rosterFromMatches(competition,cachedOpenRoster(competition),emptyList()).takeIf{it.isNotEmpty()}
+        } }.awaitAll()
+        val remoteRows=remote.await()
+        if(remoteRows==null&&open.all{it==null})error("Search unavailable")
+        val matches=open.filterNotNull().flatten().filter{it.name.contains(query.trim(),true)||(key.isNotBlank()&&teamKey(it.name).contains(key))}
+        val result=mutableListOf<FavoriteTeam>()
+        for(row in remoteRows.orEmpty()+matches){if(result.none{sameFavoriteTeam(it,row)})result+=row}
+        result.sortedBy{it.name}.take(150)
     }
-    suspend fun matches(teams: List<FavoriteTeam>, today: LocalDate): List<Fixture> = withContext(Dispatchers.IO) {
-        if (teams.isEmpty()) return@withContext emptyList()
-        val rows = mutableListOf<JSONObject>()
-        val leagueIds = teams.map { it.leagueId }.filter { it.matches(Regex("[0-9]+")) }.distinct().take(12)
-        // The free API is limited. Query each selected league instead of a global truncated list.
-        val queries = if (leagueIds.isEmpty()) listOf("&s=Soccer") else leagueIds.map { "&l=$it" }
-        for (q in queries) rows += PublicHttp.json("$sports/eventsday.php?d=$today$q").optJSONArray("events").objects()
-        val selected = teams.map { it.id }.toSet()
-        rows.filter { it.clean("idHomeTeam") in selected || it.clean("idAwayTeam") in selected }
-            .distinctBy { it.clean("idEvent") }
-            .map { row ->
-                val raw = row.clean("strTimestamp")
-                val time = runCatching {
-                    java.time.LocalDateTime.parse(raw.removeSuffix("Z")).atZone(ZoneId.of("UTC")).withZoneSameInstant(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
-                }.getOrElse { row.clean("strTime").take(5).let { if (it.isNotBlank()) "$it UTC" else "—" } }
-                val h = row.clean("intHomeScore"); val a = row.clean("intAwayScore")
-                Fixture(row.clean("idEvent"), row.clean("strHomeTeam"), row.clean("strAwayTeam"), time, row.clean("strLeague"),
-                    if (h.isNotBlank() && a.isNotBlank()) "$h – $a" else "", row.clean("strHomeTeamBadge").ifBlank{teams.firstOrNull{it.id==row.clean("idHomeTeam")}?.badge.orEmpty()},row.clean("strAwayTeamBadge").ifBlank{teams.firstOrNull{it.id==row.clean("idAwayTeam")}?.badge.orEmpty()})
-            }.sortedBy { it.time }
+    suspend fun matches(teams: List<FavoriteTeam>, today: LocalDate,apiKey:String=""): List<Fixture> = coroutineScope {
+        if(teams.isEmpty())return@coroutineScope emptyList()
+        val groups=teams.groupBy{openLeagueFor(it.leagueId,it.league)}
+        val alternate=groups.filterKeys{it!=null}.map{(open,selected)->async{
+            val competition=requireNotNull(open)
+            attempt{
+                val dates=listOf(today.minusDays(1),today,today.plusDays(1)).distinctBy{competition.season(it)}
+                val rows=dates.flatMap{day->OpenFootball.matches(competition,day)}.distinct()
+                OpenFootball.todaysFixtures(competition,rows,selected,today)
+            }
+        }}
+        val remote=async(Dispatchers.IO){attempt{
+            val rows=mutableListOf<JSONObject>()
+            val leagueIds=teams.map{it.leagueId}.filter{it.matches(Regex("[0-9]+"))}.distinct().take(12)
+            val queries=(leagueIds.map{"&l=$it"}+listOf("&s=Soccer")).distinct()
+            val limit=Semaphore(3)
+            val responses=queries.map{q->async(Dispatchers.IO){limit.withPermit{
+                attempt{PublicHttp.json("${sports(apiKey)}/eventsday.php?d=$today$q")}
+            }}}.awaitAll().filterNotNull()
+            require(responses.isNotEmpty()){"Sports fixtures unavailable"}
+            responses.forEach{rows+=it.optJSONArray("events").objects()}
+            val ids=teams.map{it.id}.toSet()
+            val names=teams.map{teamKey(it.name)}.toSet()
+            rows.filter{it.clean("idHomeTeam") in ids || it.clean("idAwayTeam") in ids || teamKey(it.clean("strHomeTeam")) in names || teamKey(it.clean("strAwayTeam")) in names}
+                .distinctBy{it.clean("idEvent")}.map{row->
+                    val raw=row.clean("strTimestamp")
+                    val time=runCatching{java.time.LocalDateTime.parse(raw.removeSuffix("Z")).atZone(ZoneId.of("UTC")).withZoneSameInstant(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))}
+                        .getOrElse{row.clean("strTime").take(5).let{if(it.isNotBlank())"$it UTC" else "—"}}
+                    val h=row.clean("intHomeScore");val a=row.clean("intAwayScore")
+                    Fixture(row.clean("idEvent"),row.clean("strHomeTeam"),row.clean("strAwayTeam"),time,row.clean("strLeague"),
+                        if(h.isNotBlank()&&a.isNotBlank())"$h – $a" else "",row.clean("strHomeTeamBadge").ifBlank{teams.firstOrNull{it.id==row.clean("idHomeTeam")}?.badge.orEmpty()},
+                        row.clean("strAwayTeamBadge").ifBlank{teams.firstOrNull{it.id==row.clean("idAwayTeam")}?.badge.orEmpty()})
+                }
+        }}
+        val open=alternate.awaitAll()
+        val sportsRows=remote.await()
+        if(sportsRows==null&&open.all{it==null})error("Fixtures unavailable")
+        // Prefer original source rows for badges and updated scores; supplement missing fixtures independently.
+        (sportsRows.orEmpty()+open.filterNotNull().flatten()).distinctBy{teamKey(it.home)+"|"+teamKey(it.away)}.sortedBy{it.time}
     }
     suspend fun prayer(city: String, country: String, method: Int, school: Int, today: LocalDate): PrayerSchedule = withContext(Dispatchers.IO) {
         fun fetch(day:LocalDate):Pair<List<PrayerTime>,ZoneId> {
@@ -291,9 +420,37 @@ fun WallpaperSource.website():String = when(this){
     WallpaperSource.PEXELS -> "https://www.pexels.com/"
     WallpaperSource.LIFE_OF_PIX -> "https://www.lifeofpix.com/"
     WallpaperSource.NASA_EPIC -> "https://epic.gsfc.nasa.gov/"
+    WallpaperSource.NASA_IMAGES -> "https://images.nasa.gov/"
+    WallpaperSource.COMMONS -> "https://commons.wikimedia.org/"
+    WallpaperSource.OPENVERSE -> "https://openverse.org/"
+    WallpaperSource.ART_INSTITUTE -> "https://www.artic.edu/"
+    WallpaperSource.MET_MUSEUM -> "https://www.metmuseum.org/"
     else -> ""
 }
 fun WallpaperSource.displayName():String=when(this){
-    WallpaperSource.BING->"Bing";WallpaperSource.GOOGLE_PHOTOS->"Google Photos";WallpaperSource.PIKWIZARD->"Pikwizard";WallpaperSource.PIXABAY->"Pixabay";WallpaperSource.PEXELS->"Pexels";WallpaperSource.LIFE_OF_PIX->"Life of Pix";WallpaperSource.NASA_EPIC->"NASA EPIC";else->name
+    WallpaperSource.BING->"Bing";WallpaperSource.GOOGLE_PHOTOS->"Google Photos";WallpaperSource.PIKWIZARD->"Pikwizard";WallpaperSource.PIXABAY->"Pixabay";WallpaperSource.PEXELS->"Pexels";WallpaperSource.LIFE_OF_PIX->"Life of Pix";WallpaperSource.NASA_EPIC->"NASA EPIC";WallpaperSource.NASA_IMAGES->"NASA Images";WallpaperSource.COMMONS->"Wikimedia Commons";WallpaperSource.OPENVERSE->"Openverse";WallpaperSource.ART_INSTITUTE->"Art Institute of Chicago";WallpaperSource.MET_MUSEUM->"The Met";else->name
 }
-fun WallpaperSource.supportsAutomatic():Boolean=this in setOf(WallpaperSource.NASA_EPIC,WallpaperSource.PIXABAY,WallpaperSource.PEXELS)
+fun WallpaperSource.supportsAutomatic():Boolean=this in WallpaperSource.direct
+internal fun openLicense(name:String):Boolean = name.equals("CC0",true)||name.startsWith("Public domain",true)||name.matches(Regex("CC BY(?:-SA)?(?: [0-9.]+)?",RegexOption.IGNORE_CASE))
+internal fun bingCandidates(json:JSONObject):List<WallpaperCandidate> =
+    json.optJSONArray("images").objects().mapNotNull { row ->
+        // The feed's wp flag means the daily image can be used as wallpaper.
+        // Skip entries without affirmative wallpaper permission; never redistribute.
+        if(!row.optBoolean("wp",false))return@mapNotNull null
+        val relative=row.clean("url")
+        if(!relative.startsWith("/th?id=OHR.") || relative.contains("://"))return@mapNotNull null
+        val credit=row.clean("copyright")
+        if(credit.isBlank())return@mapNotNull null
+        WallpaperCandidate("https://www.bing.com"+relative,
+            row.clean("title").ifBlank{row.clean("enddate")}+" · "+row.clean("enddate"),
+            credit,"Bing daily wallpaper · personal use","https://www.bing.com/")
+    }
+
+
+/** Interval is measured from the last successful download, including across process restarts. */
+fun wallpaperDelayMs(minutes:Int,lastSuccess:Long,now:Long):Long {
+    if(minutes<=0)return Long.MAX_VALUE
+    val period=minutes.coerceAtMost(1440)*60_000L
+    if(lastSuccess<=0)return 0L
+    return (period-(now-lastSuccess).coerceAtLeast(0L)).coerceIn(0L,period)
+}

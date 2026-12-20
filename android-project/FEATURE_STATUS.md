@@ -34,3 +34,10 @@ The code and CI workflow have been extended; APKs are retained as Actions artifa
 - Search compacted to an icon; expanding shows the field and closing clears its filter (including sports search).
 - Short wallpaper press advances current local rotation, requests next supported provider image, or cycles saved imports for manual sources. Long press alone opens the menu.
 - Legacy per-section and panoramic modes migrate to shared wallpaper. Dark navigation sidebar and lighter option pane follow Arabic/English direction.
+
+## 1.6.0 — Keyless sources, current-season team rosters, pinned favorites
+- Direct wallpaper sources: Bing personal-use wallpaper feed (only entries with wallpaper permission), NASA EPIC, NASA Images, Wikimedia Commons, Openverse, Art Institute of Chicago and The Met. None require an API key. Legacy source enums/locally saved assets retained for migration only; no manual external download workflow in source selection.
+- Source selection immediately fetches a background; interval persists, recomputes from last successful download on launcher resume, and does not overwrite local wallpaper settings if changed mid-request. Foreground only. Previous image stays visible during errors. Source/credit visible.
+- OpenFootball CC0 current-season rosters and fixture fallback for nine supported competitions, backed by verified 2026/27 (Brazil 2026) roster snapshot only. TheSportsDB provides remaining data and artwork, with free limits and optional user sports key. Missing teams now selectable; coverage outside the nine competitions not guaranteed.
+- Favorites pinned above the vertical grid and retain their horizontal scrolling, independently of the search filter. Hide/show toggle retained.
+- Added tests for source/interval migration, snapshot roster counts/IDs, time conversion, independent pinned sections. CI public connectivity probes are informational and not a promise of provider uptime.

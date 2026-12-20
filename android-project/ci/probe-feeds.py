@@ -1,9 +1,16 @@
 """Non-blocking public API connectivity/schema probes. No user-specific data."""
 import concurrent.futures, json, urllib.request, urllib.parse, xml.etree.ElementTree as ET
 from datetime import date
-UA='MIRA-TV-Launcher/1.3 (public endpoint CI probe; github.com/mukheleda-rgb/miratvlauncher)'
+UA='MIRA-TV-Launcher/1.6 (public endpoint CI probe; github.com/mukheleda-rgb/miratvlauncher)'
 today=date.today().strftime('%d-%m-%Y')
 cases={
+ 'Bing wallpaper-permitted':('https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-US',lambda b: len([x for x in json.loads(b)['images'] if x.get('wp') is True])),
+ 'NASA Images':('https://images-api.nasa.gov/search?q=nebula&media_type=image&page_size=5',lambda b: len(json.loads(b)['collection']['items'])),
+ 'Wikimedia Commons':('https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=5&gsrsearch=landscape%20filetype%3Abitmap&prop=imageinfo&iiprop=url%7Csize%7Cextmetadata&iiurlwidth=1920',lambda b: len(json.loads(b)['query']['pages'])),
+ 'Openverse':('https://api.openverse.org/v1/images/?q=mountain%20landscape&license=cc0,pdm,by,by-sa&mature=false&page_size=5',lambda b: len(json.loads(b)['results'])),
+ 'Art Institute':('https://api.artic.edu/api/v1/artworks/search?q=landscape&query%5Bterm%5D%5Bis_public_domain%5D=true&limit=5&fields=id,title,image_id,is_public_domain',lambda b: len(json.loads(b)['data'])),
+ 'Met Museum':('https://collectionapi.metmuseum.org/public/collection/v1.1/search?hasImages=true&q=landscape&limit=5',lambda b: len(json.loads(b)['objectIDs'])),
+ 'OpenFootball Premier League 2026/27':('https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/en.1.json',lambda b:len(set(t for m in json.loads(b)['matches'] for t in (m['team1'],m['team2'])))),
  'NASA EPIC':('https://epic.gsfc.nasa.gov/api/natural',lambda b: len(json.loads(b))),
  'Sports leagues':('https://www.thesportsdb.com/api/v1/json/123/all_leagues.php',lambda b: len(json.loads(b)['leagues'])),
  'League teams':('https://www.thesportsdb.com/api/v1/json/123/search_all_teams.php?l=English%20Premier%20League',lambda b: len(json.loads(b)['teams'])),

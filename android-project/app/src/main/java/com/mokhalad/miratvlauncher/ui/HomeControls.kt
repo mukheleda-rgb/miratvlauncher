@@ -229,12 +229,6 @@ fun WallpaperPopup(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vi
     var message by remember { mutableStateOf("") }
     var exportAsset by remember { mutableStateOf<OnlineWallpaper?>(null) }
     var chosen by remember(settings.onlineWallpaperSource){mutableStateOf(settings.onlineWallpaperSource)}
-    var key by remember(chosen){mutableStateOf(viewModel.onlineWallpapers.apiKey(chosen))}
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){ uri->
-        if(uri!=null)viewModel.importProviderImage(uri,chosen)
-    }
-    fun pick(){runCatching{picker.launch("image/*")}.onFailure{message=if(ar)"لا يوجد منتقي صور على هذا الجهاز" else "No image picker available"}}
-
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) { uri ->
         val file = viewModel.onlineWallpapers.file(exportAsset)
         if (uri != null && file != null) scope.launch {
@@ -244,27 +238,21 @@ fun WallpaperPopup(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vi
     }
     fun l(a: String, e: String) = if (ar) a else e
     FloatingMenu(l("الخلفيات المتجددة", "Online wallpapers"), palette, ar, onDismiss) {
-        Text(l("المصدر", "Source"), color = palette.primary)
-        WallpaperSource.available.forEach { source ->
-            Button(onClick = { chosen=source;viewModel.updateSettings { it.copy(onlineWallpaperSource = source,onlineWallpaperIntervalMinutes=if(source.supportsAutomatic())it.onlineWallpaperIntervalMinutes else 0) } },
+        val status by viewModel.statusMessage.collectAsStateWithLifecycle()
+        if(status!=null)Text(status.orEmpty(),color=palette.textSecondary,fontSize=12.sp)
+        Text(l("مصادر مباشرة","Direct sources"),color=palette.primary)
+        WallpaperSource.direct.forEach { source ->
+            Button(onClick = { chosen=source;viewModel.refreshOnlineWallpaper(source) },
                 enabled = !loading, modifier = Modifier.fillMaxWidth()) {
                 Text((if(chosen == source) "✓  " else "") + source.displayName())
             }
         }
-        if(chosen==WallpaperSource.PIXABAY||chosen==WallpaperSource.PEXELS){
-            OutlinedTextField(key,{key=it.take(250)},label={Text("API key")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
-            Button(onClick={viewModel.onlineWallpapers.setApiKey(chosen,key);message=l("تم حفظ المفتاح محلياً","Key saved locally")}){Text(l("حفظ المفتاح","Save key"))}
-            Button(onClick={if(!openWeb(context,if(chosen==WallpaperSource.PIXABAY)"https://pixabay.com/api/docs/" else "https://www.pexels.com/api/"))message=l("لا يوجد متصفح","No browser")}){Text(l("الحصول على مفتاح API","Get API key"))}
-        }
-        if(chosen.supportsAutomatic()){
-            Button(onClick={viewModel.refreshOnlineWallpaper(chosen)},enabled=!loading){Text(if(loading)l("جاري جلب الصورة…","Fetching…")else l("خلفية جديدة","Next wallpaper"))}
-            Text(l("التغيير التلقائي أثناء فتح اللانشر؛ صفر = يدوي","Auto refresh while launcher is open; zero = manual"),color=palette.primary)
-            NumberControl(l("المدة بالدقائق","Interval in minutes"),settings.onlineWallpaperIntervalMinutes,0..1440,15){v->viewModel.updateSettings{it.copy(onlineWallpaperIntervalMinutes=v)}}
-        } else {
-            Text(if(chosen==WallpaperSource.GOOGLE_PHOTOS)l("اختر صورة من Google Photos إذا كان مزود الصور متاحاً على جهازك، أو من ملف محفوظ.","Select from Google Photos if available in the system picker, or a saved file.") else l("افتح الموقع ونزّل صورة مسموحاً باستخدامها ثم اخترها من ملفات الجهاز.","Open the site, download an image permitted for personal use, then import it."),fontSize=12.sp,color=palette.textSecondary)
-            Button(onClick={if(!openWeb(context,chosen.website()))message=l("لا يوجد متصفح؛ انقل الصورة إلى التلفاز أولاً","No browser; transfer a photo to the TV first")}){Text(l("فتح المصدر","Open source"))}
-            Button(onClick={pick()},enabled=!loading){Text(l("اختيار واستيراد صورة","Select and import image"))}
-        }
+        Button(onClick={viewModel.refreshOnlineWallpaper(chosen)},enabled=!loading){Text(if(loading)l("جاري جلب الصورة…","Fetching…")else l("خلفية جديدة الآن","Next wallpaper now"))}
+        Text(l("تغيير تلقائي من الإنترنت أثناء ظهور اللانشر؛ صفر = يدوي","Online auto refresh while launcher is visible; zero = manual"),color=palette.primary)
+        val periods=listOf(0,1,5,10,15,30,60,120,360,720,1440)
+        Choices(periods,settings.onlineWallpaperIntervalMinutes,{n->if(n==0)l("يدوي","Manual")else if(n<60)l("$n د","$n min")else l("${n/60} س","${n/60} h")}){n->viewModel.updateSettings{it.copy(onlineWallpaperIntervalMinutes=n)}}
+        NumberControl(l("المدة بالدقائق","Interval in minutes"),settings.onlineWallpaperIntervalMinutes,0..1440,1){v->viewModel.updateSettings{it.copy(onlineWallpaperIntervalMinutes=v)}}
+        Text(l("جميع المصادر المعروضة تعمل دون حساب أو مفتاح API؛ قد تتأثر بتوفر خدماتها.","All listed sources require no account or API key; availability depends on the providers."),fontSize=11.sp,color=palette.textSecondary)
         NumberControl(l("تعتيم %", "Dim %"), (settings.wallpaperDimAlpha * 100).toInt(), 0..90, 5) { v -> viewModel.updateSettings { it.copy(wallpaperDimAlpha = v/100f) } }
         NumberControl(l("ضبابية", "Blur"), settings.wallpaperBlurDp.toInt(), 0..24, 2) { v -> viewModel.updateSettings { it.copy(wallpaperBlurDp = v.toFloat()) } }
         settings.onlineWallpaper?.let { asset ->
@@ -273,7 +261,7 @@ fun WallpaperPopup(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vi
             Button(onClick = { viewModel.saveCurrentWallpaper() }, enabled = settings.savedOnlineWallpapers.none { it.fileName == asset.fileName }) { Text(l("حفظ في الخلفيات المحفوظة", "Save wallpaper")) }
             // Export only open-license images with source details shown to the user.
             if (asset.page.startsWith("https://")) Button(onClick = { openWeb(context, asset.page) }) { Text(l("صفحة الصورة والترخيص", "Image source & license")) }
-            if(asset.source !in setOf(WallpaperSource.PEXELS, WallpaperSource.PIXABAY)) Button(onClick = { exportAsset = asset; runCatching { export.launch("MIRA-wallpaper.jpg") }.onFailure { message = l("لا يوجد منتقي ملفات", "No file picker") } }) { Text(l("تصدير الصورة", "Export image")) }
+            if(asset.source in setOf(WallpaperSource.NASA_EPIC,WallpaperSource.COMMONS,WallpaperSource.OPENVERSE,WallpaperSource.ART_INSTITUTE,WallpaperSource.MET_MUSEUM,WallpaperSource.GOOGLE_PHOTOS,WallpaperSource.PIKWIZARD,WallpaperSource.LIFE_OF_PIX)) Button(onClick = { exportAsset = asset; runCatching { export.launch("MIRA-wallpaper.jpg") }.onFailure { message = l("لا يوجد منتقي ملفات", "No file picker") } }) { Text(l("تصدير الصورة", "Export image")) }
         }
         Text(l("المحفوظات", "Saved wallpapers") + " (${settings.savedOnlineWallpapers.size})", color = palette.primary)
         settings.savedOnlineWallpapers.forEach { asset ->

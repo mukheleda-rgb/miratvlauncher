@@ -10,6 +10,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.LinearProgressIndicator
 import coil.compose.AsyncImage
 import java.time.ZonedDateTime
@@ -74,7 +76,7 @@ private fun <T> rememberFeed(key: Any, interval: Long, fetch: suspend () -> T): 
 
 @Composable
 fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info: DeviceInfoSnapshot,
-                modifier: Modifier = Modifier, onConfigure: (HomeWidget) -> Unit) {
+                modifier: Modifier = Modifier, sportsKey:String="", onConfigure: (HomeWidget) -> Unit) {
     var today by remember { mutableStateOf(LocalDate.now()) }
     LaunchedEffect(Unit) { while (true) { today = LocalDate.now(); delay(60_000) } }
     LazyColumn(modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -94,7 +96,7 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
                     }
                 }
                 when (id) {
-                    HomeWidget.MATCHES -> MatchesWidget(settings, today, ar, palette)
+                    HomeWidget.MATCHES -> MatchesWidget(settings, today, ar, palette,sportsKey)
                     HomeWidget.PRAYER -> PrayerWidget(settings, today, ar, palette)
                     HomeWidget.NEWS -> NewsWidget(settings, ar, palette)
                     HomeWidget.WEATHER -> Unit
@@ -115,12 +117,12 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
     if (result.loading && result.value == null) Text(if (ar) "جاري التحميل…" else "Loading…", color = palette.textSecondary, fontSize = 12.sp)
     if (result.error) Text(if (ar) "تعذر تحديث البيانات" else "Couldn't update data", color = palette.textSecondary, fontSize = 12.sp)
 }
-@Composable private fun MatchesWidget(settings: MiraSettings, today: LocalDate, ar: Boolean, palette: MiraPalette) {
+@Composable private fun MatchesWidget(settings: MiraSettings, today: LocalDate, ar: Boolean, palette: MiraPalette,sportsKey:String) {
     if (settings.favoriteTeams.isEmpty()) {
         Text(if (ar) "اختر فريقاً أو أكثر من إعدادات الودجت" else "Choose one or more favorite teams", color = palette.textSecondary, fontSize = 12.sp)
         return
     }
-    val result = rememberFeed(settings.favoriteTeams to today, 30 * 60_000L) { DashboardFeeds.matches(settings.favoriteTeams, today) }
+    val result = rememberFeed(Triple(settings.favoriteTeams,today,sportsKey), 30 * 60_000L) { DashboardFeeds.matches(settings.favoriteTeams, today,sportsKey) }
     Text(settings.favoriteTeams.joinToString(" · ") { it.name }, color = palette.primary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     FeedNotice(result, ar, palette)
     result.value?.let { fixtures ->
@@ -134,7 +136,7 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
             Text("${f.time} · ${f.score.ifBlank { f.league }}", color = palette.primary, fontSize = 12.sp)
         }
     }
-    Text(if (ar) "TheSportsDB · تغطية النسخة المجانية محدودة" else "TheSportsDB · limited free coverage", color = palette.textSecondary, fontSize = 10.sp)
+    Text(if (ar) "OpenFootball + TheSportsDB · تختلف التغطية حسب الدوري" else "OpenFootball + TheSportsDB · coverage varies by league", color = palette.textSecondary, fontSize = 10.sp)
 }
 @Composable private fun PrayerWidget(settings: MiraSettings, today: LocalDate, ar: Boolean, palette: MiraPalette) {
     val result = rememberFeed(listOf(settings.widgetCity,settings.widgetCountry,settings.prayerMethod,settings.prayerSchool,today), 60 * 60_000L) {
@@ -219,24 +221,28 @@ fun WidgetSettingsPanel(id: HomeWidget, settings: MiraSettings, palette: MiraPal
     var leagueFilter by remember{mutableStateOf("")}
     var leaguePage by remember{mutableIntStateOf(0)}
     var teamPage by remember{mutableIntStateOf(0)}
+    var teamFilter by remember{mutableStateOf("")}
+    var directory by remember{mutableStateOf<DashboardFeeds.TeamDirectory?>(null)}
+    val sportsKey by viewModel.sportsKey.collectAsStateWithLifecycle()
+    var keyInput by remember(sportsKey){mutableStateOf(sportsKey)}
     var loadingLeagues by remember{mutableStateOf(false)}
     var leagueError by remember{mutableStateOf(false)}
     fun loadLeagues(){
         if(loadingLeagues)return
         loadingLeagues=true;leagueError=false
-        scope.launch{try{leagues=DashboardFeeds.leagues()}catch(c:CancellationException){throw c}catch(_:Exception){leagueError=true}finally{loadingLeagues=false}}
+        scope.launch{try{leagues=DashboardFeeds.leagues(sportsKey)}catch(c:CancellationException){throw c}catch(_:Exception){leagueError=true}finally{loadingLeagues=false}}
     }
-    LaunchedEffect(id){if(id==HomeWidget.MATCHES)loadLeagues()}
+    LaunchedEffect(id,sportsKey){if(id==HomeWidget.MATCHES)loadLeagues()}
     fun openLeague(selected:SportsLeague){
         if(searching)return
-        league=selected;searching=true;error=false;results=emptyList();teamPage=0
-        scope.launch{try{results=DashboardFeeds.leagueTeams(selected)}catch(c:CancellationException){throw c}catch(_:Exception){error=true}finally{searching=false}}
+        league=selected;searching=true;error=false;results=emptyList();teamPage=0;teamFilter="";directory=null
+        scope.launch{try{directory=DashboardFeeds.leagueTeams(selected,sportsKey);results=directory?.teams.orEmpty()}catch(c:CancellationException){throw c}catch(_:Exception){error=true}finally{searching=false}}
     }
     fun search(q: String) {
         if (searching || q.trim().length < 2) return
-        query = q; league=null; teamPage=0; searching = true; error = false
+        query = q; league=null; teamPage=0; teamFilter="";directory=null; searching = true; error = false;results=emptyList()
         scope.launch {
-            try { results = DashboardFeeds.searchTeams(q) }
+            try { results = DashboardFeeds.searchTeams(q,sportsKey) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { error = true; results = emptyList() }
             finally { searching = false }
@@ -255,8 +261,15 @@ fun WidgetSettingsPanel(id: HomeWidget, settings: MiraSettings, palette: MiraPal
             Button(onClick={viewModel.updateSettings{it.copy(showTeamBadges=!it.showTeamBadges)}}){Text((if(settings.showTeamBadges)"✓ " else "")+l("شعارات الفرق والمنتخبات","Team and national badges"))}
             Text(l("الدوريات والبطولات","Leagues & competitions"),color=palette.primary)
             if(league!=null){
-                Button(onClick={league=null;results=emptyList();teamPage=0},enabled=!searching){Text(l("رجوع للدوريات","Back to leagues"))}
+                Button(onClick={league=null;results=emptyList();teamPage=0;teamFilter="";directory=null},enabled=!searching){Text(l("رجوع للدوريات","Back to leagues"))}
                 Text(league?.name.orEmpty(),color=palette.primary)
+                if(searching)Text(l("تحميل فرق الموسم الحالي…","Loading current-season teams…"))
+                else if(directory!=null){
+                    Text(l("عدد الفرق المتاحة: ${results.size}","Available teams: ${results.size}"),color=palette.primary)
+                    if(directory?.fullRoster==true)Text(l("قائمة الموسم الحالي · OpenFootball","Current-season roster · OpenFootball"),fontSize=12.sp,color=palette.textSecondary)
+                    else Text(l("قد تكون القائمة جزئية؛ التغطية تختلف حسب الدوري.","Roster may be partial; coverage varies by competition."),fontSize=12.sp,color=palette.textSecondary)
+                    ExpandableSearchField(teamFilter,{teamFilter=it;teamPage=0},l("بحث ضمن فرق الدوري","Filter this league"),palette,Modifier.fillMaxWidth(),ar)
+                }
             }else{
                 ExpandableSearchField(leagueFilter,{leagueFilter=it.take(70);leaguePage=0},l("بحث عن دوري أو بطولة","Find league or competition"),palette,Modifier.fillMaxWidth(),ar)
                 if(loadingLeagues)Text(l("تحميل الدوريات…","Loading leagues…"))
@@ -267,19 +280,25 @@ fun WidgetSettingsPanel(id: HomeWidget, settings: MiraSettings, palette: MiraPal
                     Button(onClick={leaguePage--},enabled=leaguePage>0){Text(l("السابق","Previous"))}
                     Button(onClick={leaguePage++},enabled=(leaguePage+1)*15<filtered.size){Text(l("التالي","Next"))}
                 }
-                Text(l("يمكن البحث عن المنتخبات بالاسم أو ضمن البطولات الدولية.","Find national teams by name or international competitions."),fontSize=12.sp,color=palette.textSecondary)
+                Text(l("OpenFootball يغطي الدوريات الرئيسية؛ تغطية الفرق الأخرى والمنتخبات تعتمد على TheSportsDB.","OpenFootball covers major leagues; other clubs and national teams depend on TheSportsDB."),fontSize=12.sp,color=palette.textSecondary)
+                Text(l("مفتاح رياضي اختياري للدوريات غير المغطاة","Optional sports key for other leagues"),fontSize=12.sp,color=palette.textSecondary)
+                OutlinedTextField(keyInput,{keyInput=it.take(100)},label={Text("TheSportsDB API key")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth())
+                Button(onClick={viewModel.setSportsKey(keyInput);results=emptyList();teamPage=0;teamFilter=""},enabled=!searching){Text(l("حفظ / إزالة المفتاح الرياضي","Save / clear sports key"))}
             }
             if(error) Text(l("تعذر البحث لدى المصدر","Search provider unavailable"),color=palette.textSecondary)
             else if(!searching && (query.isNotBlank() || league!=null) && results.isEmpty()) Text(l("لا نتائج معروضة","No results shown"),color=palette.textSecondary,fontSize=12.sp)
-            results.drop(teamPage*15).take(15).forEach { team ->
-                val chosen=settings.favoriteTeams.any{it.id==team.id}
-                Button(onClick={viewModel.updateSettings { s -> s.copy(favoriteTeams=if(chosen) s.favoriteTeams.filterNot{it.id==team.id} else (s.favoriteTeams+team).take(12)) } }, modifier=Modifier.fillMaxWidth(), enabled=chosen||settings.favoriteTeams.size<12){
+            val filteredTeams=results.filter{it.name.contains(teamFilter,true)}
+            val pageSize=24
+            filteredTeams.drop(teamPage*pageSize).take(pageSize).forEach { team ->
+                val chosen=settings.favoriteTeams.any{sameFavoriteTeam(it,team)}
+                Button(onClick={viewModel.updateSettings { s -> s.copy(favoriteTeams=if(chosen) s.favoriteTeams.filterNot{sameFavoriteTeam(it,team)} else (s.favoriteTeams+team).take(12)) } }, modifier=Modifier.fillMaxWidth(), enabled=chosen||settings.favoriteTeams.size<12){
                     if(settings.showTeamBadges) TeamBadge(team.badge); Text(team.name,Modifier.weight(1f)); Icon(if(chosen) Icons.Default.Check else Icons.Default.Add,null)
                 }
             }
-            if(results.size>15)Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
+            if(filteredTeams.size>pageSize)Row(horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically){
                 Button(onClick={teamPage--},enabled=teamPage>0){Text(l("السابق","Previous"))}
-                Button(onClick={teamPage++},enabled=(teamPage+1)*15<results.size){Text(l("التالي","Next"))}
+                Text("${teamPage+1}/${(filteredTeams.size+pageSize-1)/pageSize}",color=palette.textSecondary)
+                Button(onClick={teamPage++},enabled=(teamPage+1)*pageSize<filteredTeams.size){Text(l("التالي","Next"))}
             }
         }
         if(id==HomeWidget.PRAYER || id==HomeWidget.WEATHER){

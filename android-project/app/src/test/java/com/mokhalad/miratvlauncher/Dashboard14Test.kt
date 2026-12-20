@@ -8,7 +8,7 @@ import java.time.ZonedDateTime
 class Dashboard14Test {
     @Test fun legacySourcesMigrateWithoutLosingSettings(){
         val s=MiraSettings(onlineWallpaperSource=WallpaperSource.COMMONS,visibleWidgets=setOf(HomeWidget.WEATHER,HomeWidget.NEWS),showWeatherCard=false,gridColumns=6).sanitized()
-        assertEquals(WallpaperSource.NASA_EPIC,s.onlineWallpaperSource)
+        assertEquals(WallpaperSource.COMMONS,s.onlineWallpaperSource)
         assertTrue(s.showWeatherCard)
         assertFalse(HomeWidget.WEATHER in s.visibleWidgets)
         assertEquals(6,s.gridColumns)

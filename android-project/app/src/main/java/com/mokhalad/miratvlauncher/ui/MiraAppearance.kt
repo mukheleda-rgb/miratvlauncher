@@ -102,13 +102,14 @@ private fun acceptedUri(value: String?): Uri? = value?.let { runCatching { Uri.p
 @Composable
 fun MiraWallpaper(settings: MiraSettings, destination: MiraNavDestination, palette: MiraPalette) {
     val raw = when (settings.wallpaperMode) {
-        WallpaperMode.NONE, WallpaperMode.ONLINE -> null
+        WallpaperMode.NONE -> null
+        WallpaperMode.ONLINE -> settings.wallpaperUri
         WallpaperMode.ROTATING -> settings.rotatingWallpapers.getOrNull(settings.wallpaperRotationIndex) ?: settings.wallpaperUri
         else -> settings.wallpaperUri
     }
     val ctx = LocalContext.current
     val uri: Any = if (settings.wallpaperMode == WallpaperMode.ONLINE)
-        com.mokhalad.miratvlauncher.data.OnlineWallpaperRepository(ctx).file(settings.onlineWallpaper) ?: return
+        com.mokhalad.miratvlauncher.data.OnlineWallpaperRepository(ctx).file(settings.onlineWallpaper) ?: acceptedUri(raw) ?: return
         else acceptedUri(raw) ?: return
     Box(Modifier.fillMaxSize()) {
         val imageModifier = Modifier.fillMaxSize().let {
