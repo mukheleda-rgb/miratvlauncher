@@ -27,3 +27,10 @@ The code and CI workflow have been extended; APKs are retained as Actions artifa
 - Prayer: manual locality or explicit approximate IP-city lookup; timezone-aware countdown/progress across midnight. Weather moves to header, independent city and °C/°F, long-press settings.
 - Sources: NASA EPIC remains. Pixabay/Pexels use user-provided API keys stored locally outside backups. Bing, Pikwizard, Life of Pix and Google Photos provide browser/system image import, not unsupported automatic downloads. The cloud picker depends on the device/provider. Older source identifiers remain for migration of saved images and are not selectable.
 - Experimental app channels: opt-in, read-only preview provider query subject to Android TV OEM permissions and apps publishing channels; no promise of Google TV account recommendations or YouTube private data.
+
+## 1.5.0
+- Separate arrangement (grid, horizontal row, list) from artwork (TV card/banner or standard icon). Adjustable icon size, card width/height, square/round focus, one-row favorites.
+- In-place manual reorder for Apps, Favorites, folders and app manager. Arrow navigation, animated placement, picked-tile lift, cancel on Back, commit on OK, scroll selection into view; recently used stays chronological.
+- Search compacted to an icon; expanding shows the field and closing clears its filter (including sports search).
+- Short wallpaper press advances current local rotation, requests next supported provider image, or cycles saved imports for manual sources. Long press alone opens the menu.
+- Legacy per-section and panoramic modes migrate to shared wallpaper. Dark navigation sidebar and lighter option pane follow Arabic/English direction.

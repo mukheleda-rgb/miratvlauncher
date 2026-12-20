@@ -101,25 +101,15 @@ private fun acceptedUri(value: String?): Uri? = value?.let { runCatching { Uri.p
 
 @Composable
 fun MiraWallpaper(settings: MiraSettings, destination: MiraNavDestination, palette: MiraPalette) {
-    var rotationIndex by remember(settings.rotatingWallpapers) { mutableIntStateOf(0) }
-    LaunchedEffect(settings.wallpaperMode, settings.rotatingWallpapers) {
-        if (settings.wallpaperMode == WallpaperMode.ROTATING && settings.rotatingWallpapers.size > 1) {
-            while (true) { delay(30 * 60 * 1000L); rotationIndex = (rotationIndex + 1) % settings.rotatingWallpapers.size }
-        }
-    }
     val raw = when (settings.wallpaperMode) {
         WallpaperMode.NONE, WallpaperMode.ONLINE -> null
-        WallpaperMode.PER_SECTION -> settings.sectionWallpapers[destination.name] ?: settings.wallpaperUri
-        WallpaperMode.ROTATING -> settings.rotatingWallpapers.getOrNull(rotationIndex) ?: settings.wallpaperUri
+        WallpaperMode.ROTATING -> settings.rotatingWallpapers.getOrNull(settings.wallpaperRotationIndex) ?: settings.wallpaperUri
         else -> settings.wallpaperUri
     }
     val ctx = LocalContext.current
     val uri: Any = if (settings.wallpaperMode == WallpaperMode.ONLINE)
         com.mokhalad.miratvlauncher.data.OnlineWallpaperRepository(ctx).file(settings.onlineWallpaper) ?: return
         else acceptedUri(raw) ?: return
-    val alignment = if (settings.wallpaperMode == WallpaperMode.PANORAMIC) {
-        BiasAlignment(2f * destination.ordinal / (MiraNavDestination.entries.size - 1) - 1f, 0f)
-    } else androidx.compose.ui.Alignment.Center
     Box(Modifier.fillMaxSize()) {
         val imageModifier = Modifier.fillMaxSize().let {
             if (!settings.lowResourceMode && !settings.disableAllEffects && settings.wallpaperBlurDp > 0f)
@@ -127,7 +117,7 @@ fun MiraWallpaper(settings: MiraSettings, destination: MiraNavDestination, palet
             else it
         }
         AsyncImage(model = uri, contentDescription = null, modifier = imageModifier,
-            contentScale = ContentScale.Crop, alignment = alignment)
+            contentScale = ContentScale.Crop)
         Box(Modifier.fillMaxSize().background(palette.background.copy(alpha = settings.wallpaperDimAlpha.coerceIn(0f, 0.9f))))
     }
 }
@@ -135,7 +125,7 @@ fun MiraWallpaper(settings: MiraSettings, destination: MiraNavDestination, palet
 @Composable
 fun rememberWallpaperAccent(settings: MiraSettings, destination: MiraNavDestination): Color? {
     val context = LocalContext.current
-    val raw = if (settings.wallpaperMode == WallpaperMode.PER_SECTION) settings.sectionWallpapers[destination.name] ?: settings.wallpaperUri else settings.wallpaperUri
+    val raw = if(settings.wallpaperMode == WallpaperMode.ROTATING) settings.rotatingWallpapers.getOrNull(settings.wallpaperRotationIndex) ?: settings.wallpaperUri else settings.wallpaperUri
     val onlineFile = if (settings.wallpaperMode == WallpaperMode.ONLINE) com.mokhalad.miratvlauncher.data.OnlineWallpaperRepository(context).file(settings.onlineWallpaper) else null
     val accent by produceState<Color?>(null, raw, onlineFile?.name, settings.extractPaletteFromWallpaper, settings.wallpaperMode) {
         value = if (!settings.extractPaletteFromWallpaper || settings.wallpaperMode == WallpaperMode.NONE) null else withContext(Dispatchers.IO) {

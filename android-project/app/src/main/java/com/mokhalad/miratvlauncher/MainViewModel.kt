@@ -19,6 +19,8 @@ import com.mokhalad.miratvlauncher.device.DeviceInfoSnapshot
 import com.mokhalad.miratvlauncher.device.StorageAnalyzer
 import com.mokhalad.miratvlauncher.device.StorageSummary
 import com.mokhalad.miratvlauncher.data.OnlineWallpaperRepository
+import com.mokhalad.miratvlauncher.data.supportsAutomatic
+import com.mokhalad.miratvlauncher.settings.nextRotationIndex
 import com.mokhalad.miratvlauncher.settings.OnlineWallpaper
 import com.mokhalad.miratvlauncher.settings.WallpaperMode
 import com.mokhalad.miratvlauncher.settings.WallpaperSource
@@ -136,6 +138,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** A short wallpaper press never opens settings. For import-only providers, rotate saved images. */
+    fun nextWallpaper() {
+        if(wallpaperJob?.isActive == true) return
+        val current=settings.value
+        if(current.wallpaperMode==WallpaperMode.ROTATING && current.rotatingWallpapers.isNotEmpty()){
+            updateSettings{it.copy(wallpaperRotationIndex=nextRotationIndex(it.wallpaperRotationIndex,it.rotatingWallpapers.size))}
+        }else if(current.onlineWallpaperSource.supportsAutomatic()){
+            refreshOnlineWallpaper()
+        }else{
+            viewModelScope.launch{
+                val selected=settingsRepository.settingsFlow.first()
+                val candidates=withContext(Dispatchers.IO){
+                    (selected.savedOnlineWallpapers+listOfNotNull(selected.onlineWallpaper))
+                        .distinctBy{it.fileName}.filter{it.source==selected.onlineWallpaperSource && onlineWallpapers.file(it)!=null}
+                }
+                val next=candidates.getOrNull(nextRotationIndex(candidates.indexOfFirst{it.fileName==selected.onlineWallpaper?.fileName},candidates.size))
+                if(next!=null && next.fileName!=selected.onlineWallpaper?.fileName)selectSavedWallpaper(next)
+                else _statusMessage.value=if(selected.languageCode=="ar")"لا توجد صورة تالية لهذا المصدر. اضغط مطولاً لإدارة الصور المحفوظة أو اختيار مصدر تلقائي." else "No next image for this source. Long press to manage saved images or select an automatic provider."
+            }
+        }
+    }
+
     fun refreshOnlineWallpaper(source: WallpaperSource? = null) {
         if (wallpaperJob?.isActive == true) return
         wallpaperJob = viewModelScope.launch {
@@ -143,6 +167,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val current = settingsRepository.settingsFlow.first()
                 val selected = source ?: current.onlineWallpaperSource
+                if(selected in setOf(WallpaperSource.PEXELS,WallpaperSource.PIXABAY) && onlineWallpapers.apiKey(selected).isBlank()){
+                    _statusMessage.value=if(current.languageCode=="ar")"أضف مفتاح API لمصدر ${selected.name} من قائمة الخلفيات (ضغط مطول)." else "Add the ${selected.name} API key in wallpaper settings (long press)."
+                    return@launch
+                }
                 val downloaded = onlineWallpapers.next(selected, current.onlineWallpaper?.title)
                 settingsRepository.update { it.copy(wallpaperMode = WallpaperMode.ONLINE, onlineWallpaperSource = downloaded.source, onlineWallpaper = downloaded) }
                 val updated = settingsRepository.settingsFlow.first()
@@ -162,7 +190,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _wallpaperLoading.value=true
             try {
                 val asset=onlineWallpapers.importImage(uri,source)
-                settingsRepository.update{it.copy(wallpaperMode=WallpaperMode.ONLINE,onlineWallpaperSource=source,onlineWallpaper=asset,onlineWallpaperIntervalMinutes=0)}
+                settingsRepository.update{it.copy(wallpaperMode=WallpaperMode.ONLINE,onlineWallpaperSource=source,onlineWallpaper=asset,onlineWallpaperIntervalMinutes=0,
+                    savedOnlineWallpapers=if(it.savedOnlineWallpapers.size<20)(it.savedOnlineWallpapers+asset).distinctBy{a->a.fileName} else it.savedOnlineWallpapers)}
                 val updated=settingsRepository.settingsFlow.first()
                 withContext(Dispatchers.IO){onlineWallpapers.cleanUnreferenced((updated.savedOnlineWallpapers+listOf(asset)).map{it.fileName}.toSet())}
             } catch(c:kotlinx.coroutines.CancellationException){throw c}

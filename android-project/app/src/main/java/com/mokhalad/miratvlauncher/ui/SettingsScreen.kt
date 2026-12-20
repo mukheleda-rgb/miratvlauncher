@@ -7,6 +7,17 @@ import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.Icon
+import androidx.tv.material3.Surface
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Border
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -47,7 +58,6 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
     val overlayError by MiraAccessibilityService.overlayError.collectAsStateWithLifecycle()
     fun l(ar: String, en: String) = if (isArabic) ar else en
     fun update(transform: (MiraSettings) -> MiraSettings) = viewModel.updateSettings(transform)
-    var wallpaperDestination by remember { mutableStateOf<String?>(null) }
     var fontLanguage by remember { mutableStateOf("ar") }
     var message by remember { mutableStateOf("") }
     var folderName by remember { mutableStateOf("") }
@@ -68,15 +78,14 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             if (persistRead(context, uri)) {
-                val dest = wallpaperDestination
-                update { s -> if (dest == null) s.copy(wallpaperUri = uri.toString(), wallpaperMode = WallpaperMode.SHARED) else s.copy(sectionWallpapers = s.sectionWallpapers + (dest to uri.toString())) }
+                update { s -> s.copy(wallpaperUri = uri.toString(), wallpaperMode = WallpaperMode.SHARED) }
                 message = l("تم حفظ الخلفية", "Wallpaper saved")
             } else message = l("تعذر حفظ إذن الملف", "Could not retain file permission")
         }
     }
     val multiPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val allowed = uris.take(20).filter { persistRead(context, it) }.map(Uri::toString)
-        if (allowed.isNotEmpty()) update { it.copy(rotatingWallpapers = allowed, wallpaperMode = WallpaperMode.ROTATING) }
+        if (allowed.isNotEmpty()) update { it.copy(rotatingWallpapers = allowed, wallpaperMode = WallpaperMode.ROTATING, wallpaperRotationIndex=0) }
     }
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -108,101 +117,59 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
     fun invokePicker(action: () -> Unit) {
         runCatching(action).onFailure { message = l("لا يوجد منتقي ملفات متوافق", "No compatible file picker is available") }
     }
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(17.dp), contentPadding = PaddingValues(bottom = 30.dp)) {
-        item {
-            Heading(l("إدارة التلفاز والتطبيقات", "TV & app management"), palette)
-            listOf(MiraNavDestination.INPUTS, MiraNavDestination.APPS, MiraNavDestination.REMOTE, MiraNavDestination.STORAGE, MiraNavDestination.DEVICE).chunked(2).forEach { group ->
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    group.forEach { dest -> Button(onClick={onNavigate(dest)},modifier=Modifier.weight(1f)){Text(if(isArabic)dest.labelAr else dest.labelEn)} }
-                }
-            }
-        }
-        item {
-            Heading(l("ودجت الرئيسية", "Home widgets"), palette)
-            Toggle(l("إظهار جميع الودجت", "Show widgets"), settings.widgetsEnabled) { update { it.copy(widgetsEnabled = !it.widgetsEnabled) } }
-            NumberControl(l("عرض الودجت %","Widget width %"),settings.widgetWidthPercent,25..45){ width -> update { it.copy(widgetWidthPercent=width) } }
-            NumberControl(l("شفافية الودجت %","Widget opacity %"),(settings.widgetOpacity*100).toInt(),25..100,5){ v->update{it.copy(widgetOpacity=v/100f)} }
-            Choices(WidgetSide.entries,settings.widgetSide,{ side -> if(side == WidgetSide.START)l("بداية الشاشة","Start") else l("نهاية الشاشة","End") }) { side->update{it.copy(widgetSide=side)} }
-            HomeWidget.entries.filterNot { it == HomeWidget.WEATHER }.forEach { id ->
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    Text(widgetLabel(id,isArabic),color=palette.textPrimary,modifier=Modifier.weight(1f))
-                    Toggle(if(id in settings.visibleWidgets)l("ظاهر","Shown")else l("مخفي","Hidden"),id in settings.visibleWidgets){
-                        update{s->s.copy(visibleWidgets=if(id in s.visibleWidgets)s.visibleWidgets-id else s.visibleWidgets+id)}
-                    }
-                    Button(onClick={onWidget(id)}){Text(l("تخصيص","Configure"))}
-                }
-            }
-        }
-        item {
-            Heading(l("وضع التطبيق", "Operation mode"), palette)
-            Choices(OperationMode.entries, settings.operationMode, { when (it) {
-                OperationMode.FULL_LAUNCHER -> l("لانشر فقط", "Launcher")
-                OperationMode.OVERLAY_ONLY -> l("لوحة فقط", "Overlay only")
-                OperationMode.COMBINED -> l("مدمج", "Combined")
-            } }) { mode -> update { it.copy(operationMode = mode) } }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { Button(onClick = { viewModel.systemActions.openDefaultHomeChooser() }) { Text(l("اختيار الشاشة الرئيسية", "Choose default home")) } }
-                item { Button(onClick = { viewModel.systemActions.openGoogleTvHomeSafe() }) { Text(l("العودة إلى Google TV", "Return to Google TV")) } }
-            }
-        }
-        item {
-            Heading(l("المظهر واللغة", "Appearance & language"), palette)
-            Choices(listOf("ar", "en"), settings.languageCode, { if (it == "ar") "العربية" else "English" }) { lang -> update { it.copy(languageCode = lang) } }
-            Choices(AppearanceMode.entries, settings.appearanceMode, { it.name }) { mode -> update { it.copy(appearanceMode = mode) } }
-            Choices(MiraThemeId.entries, settings.themeId, { if (isArabic) it.displayNameAr else it.displayName }) { id -> update { it.copy(themeId = id) } }
-        }
-        item {
-            Heading(l("العنوان والخطوط", "Brand & fonts"), palette)
-            Toggle(l("توقيع by MOKHALAD", "Brand signature"), settings.showBrandSignature) { update { s -> s.copy(showBrandSignature = !s.showBrandSignature) } }
-            Choices(TitleEffect.entries, settings.titleEffect, { it.name }) { effect -> update { it.copy(titleEffect = effect) } }
-            NumberControl(l("حجم العنوان", "Title size"), settings.titleFontSizeSp.toInt(), 24..52, 2) { n -> update { it.copy(titleFontSizeSp = n.toFloat()) } }
-            NumberControl(l("حجم النص %", "Text scale %"), (settings.bodyFontScale * 100).toInt(), 85..130, 5) { n -> update { it.copy(bodyFontScale = n / 100f) } }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { Button(onClick = { fontLanguage = "ar"; invokePicker { fontPicker.launch(arrayOf("*/*")) } }) { Text(l("استيراد خط عربي", "Import Arabic font")) } }
-                item { Button(onClick = { fontLanguage = "en"; invokePicker { fontPicker.launch(arrayOf("*/*")) } }) { Text(l("استيراد خط إنجليزي", "Import English font")) } }
-                item { Button(onClick = { update { it.copy(customArabicFontPath = null, customEnglishFontPath = null) } }) { Text(l("الخط الافتراضي", "Default fonts")) } }
-            }
-        }
-        item {
-            Heading(l("الخلفيات", "Wallpapers"), palette)
-            Choices(WallpaperMode.entries, settings.wallpaperMode, { when (it) {
-                WallpaperMode.NONE -> l("بدون", "None")
-                WallpaperMode.SHARED -> l("خلفية واحدة", "Shared")
-                WallpaperMode.PER_SECTION -> l("لكل تبويب", "Per section")
-                WallpaperMode.PANORAMIC -> l("بانورامية", "Panoramic")
-                WallpaperMode.ROTATING -> l("متغيرة", "Rotating")
-                WallpaperMode.ONLINE -> l("من الإنترنت","Online")
-            } }) { mode ->
-                if (mode == WallpaperMode.ONLINE && settings.onlineWallpaper == null) viewModel.refreshOnlineWallpaper()
-                else update { it.copy(wallpaperMode = mode) }
-            }
-            Button(onClick=onWallpaper){Text(l("مصادر الخلفيات المتجددة والمحفوظه","Online & saved wallpapers"))}
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { Button(onClick = { wallpaperDestination = null; invokePicker { imagePicker.launch(arrayOf("image/*")) } }) { Text(l("اختيار صورة", "Choose image")) } }
-                item { Button(onClick = { invokePicker { multiPicker.launch(arrayOf("image/*")) } }) { Text(l("عدة صور", "Multiple images")) } }
-                item { Button(onClick = { update { it.copy(wallpaperUri = null, sectionWallpapers = emptyMap(), rotatingWallpapers = emptyList()) } }) { Text(l("إزالة الخلفيات", "Clear wallpapers")) } }
-            }
-            if (settings.wallpaperMode == WallpaperMode.PER_SECTION) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(MiraNavDestination.entries) { dest ->
-                        Button(onClick = { wallpaperDestination = dest.name; invokePicker { imagePicker.launch(arrayOf("image/*")) } }) {
-                            Text(if (isArabic) dest.labelAr else dest.labelEn)
-                        }
+    var category by rememberSaveable { mutableIntStateOf(0) }
+    val categories=listOf(
+        l("التطبيقات والرئيسية","Apps & home") to Icons.Default.Dashboard,
+        l("الخلفيات","Wallpapers") to Icons.Default.Wallpaper,
+        l("المظهر واللغة","Appearance & language") to Icons.Default.Palette,
+        l("الودجت","Widgets") to Icons.Default.Widgets,
+        l("إدارة التلفاز","TV management") to Icons.Default.Tv,
+        l("لوحة التحكم","Control panel") to Icons.Default.Tune,
+        l("الأداء والخدمات","Performance & services") to Icons.Default.Speed,
+        l("النسخ الاحتياطي","Backup & restore") to Icons.Default.Backup
+    )
+    Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        LazyColumn(Modifier.weight(.32f).fillMaxHeight().background(palette.background,RoundedCornerShape(16.dp)).padding(9.dp),
+            verticalArrangement=Arrangement.spacedBy(5.dp),contentPadding=PaddingValues(vertical=6.dp)){
+            items(categories.size){index->
+                val active=category==index
+                Surface(onClick={category=index},modifier=Modifier.fillMaxWidth(),
+                    colors=ClickableSurfaceDefaults.colors(containerColor=if(active)palette.primary.copy(alpha=.24f)else palette.surface.copy(alpha=.55f),
+                        focusedContainerColor=palette.primary.copy(alpha=.35f)),
+                    border=ClickableSurfaceDefaults.border(focusedBorder=Border(BorderStroke(2.dp,palette.focusBorder),shape=RoundedCornerShape(10.dp))),
+                    shape=ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp))){
+                    Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
+                        Icon(categories[index].second,null,tint=if(active)palette.primary else palette.textSecondary,modifier=Modifier.size(21.dp))
+                        Text(categories[index].first,color=if(active)palette.primary else palette.textPrimary,fontSize=14.sp,fontWeight=if(active)FontWeight.SemiBold else FontWeight.Normal,modifier=Modifier.weight(1f))
+                        if(active)Icon(Icons.Default.Check,null,tint=palette.primary,modifier=Modifier.size(16.dp))
                     }
                 }
             }
-            NumberControl(l("تعتيم %", "Dim %"), (settings.wallpaperDimAlpha * 100).toInt(), 0..90, 5) { n -> update { it.copy(wallpaperDimAlpha = n / 100f) } }
-            NumberControl(l("ضبابية", "Blur"), settings.wallpaperBlurDp.toInt(), 0..24, 2) { n -> update { it.copy(wallpaperBlurDp = n.toFloat()) } }
-            Toggle(l("استخراج لون من الخلفية", "Wallpaper accent"), settings.extractPaletteFromWallpaper) { update { s -> s.copy(extractPaletteFromWallpaper = !s.extractPaletteFromWallpaper) } }
         }
+        Column(Modifier.weight(.68f).fillMaxHeight().background(palette.surfaceElevated.copy(alpha=.97f),RoundedCornerShape(16.dp)).padding(14.dp)){
+            if(message.isNotBlank())Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Text(message,color=palette.primary,fontSize=12.sp,modifier=Modifier.weight(1f))
+                TvIconAction(Icons.Default.Close,l("إغلاق الرسالة","Dismiss message"),palette,{message=""})
+            }
+            key(category){
+                LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(17.dp),contentPadding=PaddingValues(bottom=30.dp)){
+                    when(category){
+                        0 -> {
         item {
             Heading(l("البطاقات والشاشة الرئيسية", "Cards & home"), palette)
-            Choices(AppLayoutStyle.entries,settings.layoutStyle,{ layoutLabel(it,isArabic) }) { style -> update { it.copy(layoutStyle=style) } }
-            NumberControl(l("عدد الأعمدة", "Columns"), settings.gridColumns, 2..7) { n -> update { it.copy(gridColumns = n) } }
-            NumberControl(l("ارتفاع البطاقة", "Card height"), settings.cardHeightDp.toInt(), 90..180, 10) { n -> update { it.copy(cardHeightDp = n.toFloat()) } }
+            Text(l("ترتيب التطبيقات","App arrangement"),color=palette.textPrimary)
+            Choices(AppLayoutStyle.available,settings.layoutStyle,{ layoutLabel(it,isArabic) }) { style -> update { it.copy(layoutStyle=style) } }
+            Text(l("شكل التطبيق","Tile appearance"),color=palette.textPrimary)
+            Choices(AppTileStyle.entries,settings.appTileStyle,{ tileLabel(it,isArabic) }) { style -> update { it.copy(appTileStyle=style) } }
+            if(settings.layoutStyle==AppLayoutStyle.GRID) NumberControl(l("عدد الأعمدة", "Columns"), settings.gridColumns, 2..7) { n -> update { it.copy(gridColumns = n) } }
+            if(settings.appTileStyle==AppTileStyle.ICON) NumberControl(l("حجم الأيقونة","Icon size"),settings.appIconSizeDp.toInt(),40..140,5){n->update{it.copy(appIconSizeDp=n.toFloat())}}
+            else {
+                NumberControl(l("عرض البطاقة","Card width"),settings.cardWidthDp.toInt(),100..300,10){n->update{it.copy(cardWidthDp=n.toFloat())}}
+                NumberControl(l("ارتفاع البطاقة", "Card height"), settings.cardHeightDp.toInt(), 80..220, 10) { n -> update { it.copy(cardHeightDp = n.toFloat()) } }
+            }
             NumberControl(l("شفافية البطاقة %", "Card opacity %"), (settings.cardOpacity * 100).toInt(), 0..100, 5) { n -> update { it.copy(cardOpacity = n / 100f) } }
             NumberControl(l("شفافية الأزرار %","Button opacity %"),(settings.buttonOpacity*100).toInt(),0..100,5){ n -> update { it.copy(buttonOpacity=n/100f) } }
-            Toggle(l("خلفية بطاقة التطبيق","App card background"),settings.showAppCardBackground){update{it.copy(showAppCardBackground=!it.showAppCardBackground)}}
+            if(settings.appTileStyle==AppTileStyle.CARD) Toggle(l("خلفية بطاقة التطبيق","App card background"),settings.showAppCardBackground){update{it.copy(showAppCardBackground=!it.showAppCardBackground)}}
             Choices(AppFocusShape.entries,settings.appFocusShape,{if(it==AppFocusShape.ROUND) l("مؤشر دائري","Round focus") else l("مؤشر مربع","Square focus")}){ shape->update{it.copy(appFocusShape=shape)} }
             Toggle(l("قنوات التطبيقات المتاحة","Available app channels"),settings.showAppChannels){toggleChannels()}
             Text(l("تعرض القنوات التي تسمح التطبيقات والنظام بقراءتها فقط.","Only channels published and readable through the TV system are shown."),fontSize=12.sp,color=palette.textSecondary)
@@ -235,6 +202,92 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                 }
             }
         }
+                        }
+                        1 -> {
+        item {
+            Heading(l("الخلفيات", "Wallpapers"), palette)
+            Choices(WallpaperMode.available, settings.wallpaperMode, { when (it) {
+                WallpaperMode.NONE -> l("بدون", "None")
+                WallpaperMode.SHARED -> l("خلفية واحدة", "Shared")
+                WallpaperMode.PER_SECTION, WallpaperMode.PANORAMIC -> l("خلفية واحدة","Shared")
+                WallpaperMode.ROTATING -> l("متغيرة", "Rotating")
+                WallpaperMode.ONLINE -> l("من الإنترنت","Online")
+            } }) { mode ->
+                if (mode == WallpaperMode.ONLINE && settings.onlineWallpaper == null) onWallpaper()
+                else update { it.copy(wallpaperMode = mode) }
+            }
+            Button(onClick=onWallpaper){Text(l("مصادر الخلفيات المتجددة والمحفوظه","Online & saved wallpapers"))}
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { Button(onClick = { invokePicker { imagePicker.launch(arrayOf("image/*")) } }) { Text(l("اختيار صورة", "Choose image")) } }
+                item { Button(onClick = { invokePicker { multiPicker.launch(arrayOf("image/*")) } }) { Text(l("عدة صور", "Multiple images")) } }
+                item { Button(onClick = { update { it.copy(wallpaperUri = null, sectionWallpapers = emptyMap(), rotatingWallpapers = emptyList(),wallpaperMode=WallpaperMode.NONE,wallpaperRotationIndex=0) } }) { Text(l("إزالة الخلفيات", "Clear wallpapers")) } }
+            }
+            NumberControl(l("تعتيم %", "Dim %"), (settings.wallpaperDimAlpha * 100).toInt(), 0..90, 5) { n -> update { it.copy(wallpaperDimAlpha = n / 100f) } }
+            NumberControl(l("ضبابية", "Blur"), settings.wallpaperBlurDp.toInt(), 0..24, 2) { n -> update { it.copy(wallpaperBlurDp = n.toFloat()) } }
+            Toggle(l("استخراج لون من الخلفية", "Wallpaper accent"), settings.extractPaletteFromWallpaper) { update { s -> s.copy(extractPaletteFromWallpaper = !s.extractPaletteFromWallpaper) } }
+        }
+                        }
+                        2 -> {
+        item {
+            Heading(l("المظهر واللغة", "Appearance & language"), palette)
+            Choices(listOf("ar", "en"), settings.languageCode, { if (it == "ar") "العربية" else "English" }) { lang -> update { it.copy(languageCode = lang) } }
+            Choices(AppearanceMode.entries, settings.appearanceMode, { it.name }) { mode -> update { it.copy(appearanceMode = mode) } }
+            Choices(MiraThemeId.entries, settings.themeId, { if (isArabic) it.displayNameAr else it.displayName }) { id -> update { it.copy(themeId = id) } }
+        }
+        item {
+            Heading(l("العنوان والخطوط", "Brand & fonts"), palette)
+            Toggle(l("توقيع by MOKHALAD", "Brand signature"), settings.showBrandSignature) { update { s -> s.copy(showBrandSignature = !s.showBrandSignature) } }
+            Choices(TitleEffect.entries, settings.titleEffect, { it.name }) { effect -> update { it.copy(titleEffect = effect) } }
+            NumberControl(l("حجم العنوان", "Title size"), settings.titleFontSizeSp.toInt(), 24..52, 2) { n -> update { it.copy(titleFontSizeSp = n.toFloat()) } }
+            NumberControl(l("حجم النص %", "Text scale %"), (settings.bodyFontScale * 100).toInt(), 85..130, 5) { n -> update { it.copy(bodyFontScale = n / 100f) } }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { Button(onClick = { fontLanguage = "ar"; invokePicker { fontPicker.launch(arrayOf("*/*")) } }) { Text(l("استيراد خط عربي", "Import Arabic font")) } }
+                item { Button(onClick = { fontLanguage = "en"; invokePicker { fontPicker.launch(arrayOf("*/*")) } }) { Text(l("استيراد خط إنجليزي", "Import English font")) } }
+                item { Button(onClick = { update { it.copy(customArabicFontPath = null, customEnglishFontPath = null) } }) { Text(l("الخط الافتراضي", "Default fonts")) } }
+            }
+        }
+                        }
+                        3 -> {
+        item {
+            Heading(l("ودجت الرئيسية", "Home widgets"), palette)
+            Toggle(l("إظهار جميع الودجت", "Show widgets"), settings.widgetsEnabled) { update { it.copy(widgetsEnabled = !it.widgetsEnabled) } }
+            NumberControl(l("عرض الودجت %","Widget width %"),settings.widgetWidthPercent,25..45){ width -> update { it.copy(widgetWidthPercent=width) } }
+            NumberControl(l("شفافية الودجت %","Widget opacity %"),(settings.widgetOpacity*100).toInt(),25..100,5){ v->update{it.copy(widgetOpacity=v/100f)} }
+            Choices(WidgetSide.entries,settings.widgetSide,{ side -> if(side == WidgetSide.START)l("بداية الشاشة","Start") else l("نهاية الشاشة","End") }) { side->update{it.copy(widgetSide=side)} }
+            HomeWidget.entries.filterNot { it == HomeWidget.WEATHER }.forEach { id ->
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Text(widgetLabel(id,isArabic),color=palette.textPrimary,modifier=Modifier.weight(1f))
+                    Toggle(if(id in settings.visibleWidgets)l("ظاهر","Shown")else l("مخفي","Hidden"),id in settings.visibleWidgets){
+                        update{s->s.copy(visibleWidgets=if(id in s.visibleWidgets)s.visibleWidgets-id else s.visibleWidgets+id)}
+                    }
+                    Button(onClick={onWidget(id)}){Text(l("تخصيص","Configure"))}
+                }
+            }
+        }
+                        }
+                        4 -> {
+        item {
+            Heading(l("إدارة التلفاز والتطبيقات", "TV & app management"), palette)
+            listOf(MiraNavDestination.INPUTS, MiraNavDestination.APPS, MiraNavDestination.REMOTE, MiraNavDestination.STORAGE, MiraNavDestination.DEVICE).chunked(2).forEach { group ->
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    group.forEach { dest -> Button(onClick={onNavigate(dest)},modifier=Modifier.weight(1f)){Text(if(isArabic)dest.labelAr else dest.labelEn)} }
+                }
+            }
+        }
+        item {
+            Heading(l("وضع التطبيق", "Operation mode"), palette)
+            Choices(OperationMode.entries, settings.operationMode, { when (it) {
+                OperationMode.FULL_LAUNCHER -> l("لانشر فقط", "Launcher")
+                OperationMode.OVERLAY_ONLY -> l("لوحة فقط", "Overlay only")
+                OperationMode.COMBINED -> l("مدمج", "Combined")
+            } }) { mode -> update { it.copy(operationMode = mode) } }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { Button(onClick = { viewModel.systemActions.openDefaultHomeChooser() }) { Text(l("اختيار الشاشة الرئيسية", "Choose default home")) } }
+                item { Button(onClick = { viewModel.systemActions.openGoogleTvHomeSafe() }) { Text(l("العودة إلى Google TV", "Return to Google TV")) } }
+            }
+        }
+                        }
+                        5 -> {
         item {
             Heading(l("لوحة التحكم العائمة", "Floating control panel"), palette)
             Text(l("حالة الخدمة: ", "Service: ") + if (actualService) l("متصلة", "connected") else l("غير متصلة", "not connected"), color = palette.textSecondary)
@@ -256,6 +309,8 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                 onOrder = { order -> update { it.copy(quickSettingOrder = order) } },
                 onHidden = { hidden -> update { it.copy(hiddenQuickSettings = hidden) } })
         }
+                        }
+                        6 -> {
         item {
             Heading(l("الأداء والخدمات", "Performance & services"), palette)
             Toggle(l("اقتصاد الذاكرة", "Low-resource mode"), settings.lowResourceMode) { update { s -> s.copy(lowResourceMode = !s.lowResourceMode) } }
@@ -267,6 +322,8 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                 item { Button(onClick = { viewModel.refreshAll() }) { Text(l("تحديث البيانات", "Refresh data")) } }
             }
         }
+                        }
+                        7 -> {
         item {
             Heading(l("النسخ الاحتياطي", "Backup & restore"), palette)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -277,7 +334,11 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                 }) { Text(if (resetArmed) l("تأكيد إعادة الضبط", "Confirm reset") else l("إعادة الضبط", "Reset")) } }
                 if (resetArmed) item { Button(onClick = { resetArmed = false }) { Text(l("إلغاء", "Cancel")) } }
             }
-            Text(message, color = palette.textSecondary, fontSize = 13.sp)
+        }
+                        }
+                    }
+                }
+            }
         }
     }
 }

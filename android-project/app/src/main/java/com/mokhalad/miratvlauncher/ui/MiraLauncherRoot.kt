@@ -49,6 +49,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import com.mokhalad.miratvlauncher.settings.AppTileStyle
+import com.mokhalad.miratvlauncher.settings.AppFocusShape
+import com.mokhalad.miratvlauncher.settings.nextRotationIndex
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -130,16 +140,52 @@ fun MiraLauncherRoot(
     var includeHidden by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedContextApp by remember { mutableStateOf<InstalledTvApp?>(null) }
-    var movingApp by remember { mutableStateOf<InstalledTvApp?>(null) }
+    var selectedContextSection by remember { mutableStateOf("apps") }
+    var moveDraft by remember { mutableStateOf<InlineMove?>(null) }
+    var homeQuery by remember { mutableStateOf("") }
     var popup by remember { mutableStateOf<String?>(null) }
     var widgetConfig by remember { mutableStateOf<HomeWidget?>(null) }
     var clockText by remember { mutableStateOf("") }
     var dateText by remember { mutableStateOf("") }
     val network = rememberNetworkIndicator()
-    val visibleApps = remember(apps, settings) { viewModel.appRepository.sortAndFilter(apps, settings, "") }
+    val allVisibleApps = remember(apps, settings) { viewModel.appRepository.sortAndFilter(apps, settings, "") }
+    val visibleApps = remember(apps,settings,homeQuery) { viewModel.appRepository.sortAndFilter(apps,settings,homeQuery) }
+    val managerApps=remember(apps,settings,searchQuery,includeHidden){viewModel.appRepository.sortAndFilter(apps,settings,searchQuery,includeHidden)}
+    fun contextFor(app:InstalledTvApp,section:String){selectedContextSection=section;selectedContextApp=app}
+    fun startMove(app:InstalledTvApp){
+        val section=selectedContextSection
+        val ordered=when{
+            section=="manager"->managerApps
+            section=="favorites"->visibleApps.filter{it.packageName in settings.favoritePackages}
+            section.startsWith("folder:")->settings.folders.firstOrNull{it.id==section.removePrefix("folder:")}?.packageNames.orEmpty().mapNotNull{id->visibleApps.find{it.packageName==id}}
+            else->visibleApps
+        }.map{it.packageName}
+        if(app.packageName in ordered){moveDraft=InlineMove(section,app.packageName,ordered)}
+        selectedContextApp=null
+    }
+    fun commitMove(){
+        val draft=moveDraft ?: return
+        if(draft.section.startsWith("folder:")){
+            val id=draft.section.removePrefix("folder:")
+            viewModel.updateSettings{current->current.copy(folders=current.folders.map{folder->
+                if(folder.id==id)folder.copy(packageNames=applySubsetOrder(folder.packageNames,draft.order))else folder
+            })}
+        }else {
+            val full=if(draft.section=="manager")viewModel.appRepository.sortAndFilter(apps,settings,"",includeHidden).map{it.packageName} else allVisibleApps.map{it.packageName}
+            viewModel.saveAppOrder(applySubsetOrder(full,draft.order))
+        }
+        moveDraft=null
+    }
+    BackHandler(enabled=moveDraft!=null){moveDraft=null}
 
-    BackHandler(enabled = currentDest != MiraNavDestination.HOME) {
+    BackHandler(enabled = moveDraft==null && currentDest != MiraNavDestination.HOME) {
         currentDest = if (currentDest == MiraNavDestination.SETTINGS) MiraNavDestination.HOME else MiraNavDestination.SETTINGS
+    }
+    LaunchedEffect(currentDest){moveDraft=null;homeQuery="";searchQuery=""}
+    LaunchedEffect(settings.wallpaperMode,settings.rotatingWallpapers){
+        if(settings.wallpaperMode==WallpaperMode.ROTATING && settings.rotatingWallpapers.size>1){
+            while(true){delay(30*60_000L);viewModel.updateSettings{it.copy(wallpaperRotationIndex=nextRotationIndex(it.wallpaperRotationIndex,it.rotatingWallpapers.size))}}
+        }
     }
     LaunchedEffect(settings.operationMode) {
         if (settings.operationMode == com.mokhalad.miratvlauncher.settings.OperationMode.OVERLAY_ONLY) currentDest = MiraNavDestination.SETTINGS
@@ -179,7 +225,7 @@ fun MiraLauncherRoot(
                                 TvIconAction(Icons.Default.Home, if (ar) "الرئيسية" else "Home", palette, { currentDest = MiraNavDestination.HOME })
                             TvIconAction(Icons.Default.Wallpaper,
                                 if (loadingWallpaper) (if(ar) "جاري تحميل خلفية" else "Fetching wallpaper") else (if (ar) "خلفية جديدة؛ ضغط مطول للإعدادات" else "Next wallpaper; long press for options"),
-                                palette, { if (!loadingWallpaper) { if(settings.onlineWallpaperSource.supportsAutomatic()) viewModel.refreshOnlineWallpaper() else popup="wallpaper" } }, onLongClick = { popup = "wallpaper" },
+                                palette, { if (!loadingWallpaper) viewModel.nextWallpaper() }, onLongClick = { popup = "wallpaper" },
                                 tint = if (loadingWallpaper) palette.primary else palette.textPrimary)
                             TvIconAction(Icons.Default.SettingsInputHdmi, if(ar) "المصادر" else "Inputs", palette, { popup = "inputs" })
                             TvIconAction(Icons.Default.Settings, if(ar) "الإعدادات" else "Settings", palette, { currentDest = if (currentDest == MiraNavDestination.SETTINGS) MiraNavDestination.HOME else MiraNavDestination.SETTINGS })
@@ -224,15 +270,16 @@ fun MiraLauncherRoot(
                                     val widgetFraction = settings.widgetWidthPercent / 100f
                                     if(widgets && settings.widgetSide == WidgetSide.START)
                                         HomeWidgets(settings,palette,ar,deviceInfo,Modifier.weight(widgetFraction)){widgetConfig=it}
-                                    HomeDashboardSection(settings,palette,visibleApps,ar,viewModel,{ selectedContextApp=it },{popup="layout"},
-                                        Modifier.weight(if(widgets) 1f-widgetFraction else 1f))
+                                    HomeDashboardSection(settings,palette,visibleApps,ar,viewModel,::contextFor,{popup="layout"},
+                                        Modifier.weight(if(widgets) 1f-widgetFraction else 1f),
+                                        homeQuery,{homeQuery=it},moveDraft,{moveDraft=it},::commitMove,{moveDraft=null})
                                     if(widgets && settings.widgetSide == WidgetSide.END)
                                         HomeWidgets(settings,palette,ar,deviceInfo,Modifier.weight(widgetFraction)){widgetConfig=it}
                                 }
                             }
                             MiraNavDestination.APPS -> AppsManagerSection(settings,palette,searchQuery,{searchQuery=it},
-                                viewModel.appRepository.sortAndFilter(apps,settings,searchQuery,includeHidden),ar,includeHidden,{includeHidden=!includeHidden},
-                                viewModel,{selectedContextApp=it})
+                                managerApps,ar,includeHidden,{includeHidden=!includeHidden},
+                                viewModel,{contextFor(it,"manager")},moveDraft,{moveDraft=it},::commitMove,{moveDraft=null})
                             MiraNavDestination.INPUTS -> InputsScreen(inputs,palette,ar,{viewModel.tvInputRepository.switchToInput(it)},
                                 {viewModel.systemActions.openInputChooserShortcut()},{id,name,hidden->viewModel.customizeInput(id,name,hidden)},{viewModel.refreshInputs()})
                             MiraNavDestination.DEVICE -> DeviceInfoScreen(deviceInfo,capabilities,palette,ar)
@@ -261,94 +308,33 @@ fun MiraLauncherRoot(
             onOpen={selectedContextApp=null;viewModel.appRepository.launchApp(app.packageName)},
             onToggleFavorite={viewModel.toggleFavorite(app.packageName)},
             onToggleHidden={viewModel.toggleHidden(app.packageName);selectedContextApp=null},
-            onStartMove={selectedContextApp=null;currentDest=MiraNavDestination.HOME;movingApp=app},
+            onStartMove={startMove(app)},
+            canMove=selectedContextSection!="recent",
             onAddFolder={id->viewModel.toggleAppFolder(id,app.packageName)},
             onAppInfo={selectedContextApp=null;viewModel.systemActions.openAppDetails(app.packageName)},
             onUninstall={selectedContextApp=null;viewModel.systemActions.requestUninstall(app.packageName)})
     }
-    movingApp?.let { selected ->
-        ReorderAppsDialog(visibleApps,selected.packageName,settings,palette,ar,viewModel,
-            onCancel={movingApp=null},onCommit={order->viewModel.saveAppOrder(order);movingApp=null})
-    }
     }
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-private fun HomeDashboardSection(settings: MiraSettings, palette: MiraPalette, apps: List<InstalledTvApp>,
-    ar: Boolean, viewModel: MainViewModel, onOpenContext: (InstalledTvApp)->Unit, onLayout:()->Unit, modifier: Modifier=Modifier) {
-    BoxWithConstraints(modifier.fillMaxHeight()) {
-        val columns = homeColumns(settings.layoutStyle, settings.gridColumns, maxWidth.value)
-        val context=LocalContext.current
-        val channels by produceState<List<AppChannel>?>(null,settings.showAppChannels,apps.map{it.packageName}){
-            value=if(settings.showAppChannels) runCatching{AppChannels.load(context)}.getOrDefault(emptyList()) else emptyList()
-        }
-        val gap = settings.itemSpacingDp.coerceIn(4f,20f).dp
-        val favorites = apps.filter { it.packageName in settings.favoritePackages }
-        val recent = apps.filter { it.lastUsedTime > 0 }.sortedByDescending { it.lastUsedTime }.take(8)
-        LazyVerticalGrid(columns=GridCells.Fixed(columns), modifier=Modifier.fillMaxSize(),
-            horizontalArrangement=Arrangement.spacedBy(gap),verticalArrangement=Arrangement.spacedBy(gap),
-            contentPadding=PaddingValues(horizontal=4.dp,vertical=8.dp)) {
-            val sections=(settings.homeSectionOrder + listOf("favorites","recent","apps","folders")).distinct()
-                .filterNot{it in settings.hiddenHomeSections || it=="inputs"}
-            sections.forEach { section ->
-                when(section) {
-                    "favorites" -> if(favorites.isNotEmpty()) item(span={GridItemSpan(maxLineSpan)}) {
-                        HomeAppRow(if(ar)"التطبيقات المفضلة" else "Favorites",favorites,settings,palette,viewModel,onOpenContext)
-                    }
-                    "recent" -> if(recent.isNotEmpty()) item(span={GridItemSpan(maxLineSpan)}) {
-                        HomeAppRow(if(ar)"المستخدمة مؤخراً" else "Recently used",recent,settings,palette,viewModel,onOpenContext)
-                    }
-                    "apps" -> {
-                        item(span={GridItemSpan(maxLineSpan)}) {
-                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                Text(if(ar)"التطبيقات (${apps.size})" else "Apps (${apps.size})",color=palette.textPrimary,fontSize=19.sp,modifier=Modifier.weight(1f))
-                                if (apps.isEmpty()) Text(if(ar)"لا توجد تطبيقات ظاهرة" else "No visible apps",color=palette.textSecondary,fontSize=12.sp)
-                                TvIconAction(when(settings.layoutStyle){ AppLayoutStyle.LIST->Icons.Default.ViewList;AppLayoutStyle.GRID->Icons.Default.GridView;else->Icons.Default.Dashboard },
-                                    if(ar)"طريقة العرض" else "App layout",palette,onLayout)
-                            }
-                        }
-                        if(settings.layoutStyle == AppLayoutStyle.HORIZONTAL_ROWS) item(span={GridItemSpan(maxLineSpan)}) {
-                            HomeAppRow("", apps, settings, palette, viewModel, onOpenContext)
-                        } else items(apps,key={ "home-"+it.packageName }) { app ->
-                            TvAppCard(app,settings,palette,viewModel,onOpenContext,Modifier.fillMaxWidth(),
-                                compact=settings.layoutStyle==AppLayoutStyle.GRID,listStyle=settings.layoutStyle==AppLayoutStyle.LIST)
-                        }
-                    }
-                    "folders" -> settings.folders.forEach { folder ->
-                        val list=folder.packageNames.mapNotNull { p->apps.find{it.packageName==p} }
-                        if(list.isNotEmpty()) item(key="folder-"+folder.id,span={GridItemSpan(maxLineSpan)}){
-                            HomeAppRow(folder.name,list,settings,palette,viewModel,onOpenContext)
-                        }
-                    }
-                }
-            }
-            if(settings.showAppChannels) {
-                val visible=channels.orEmpty().filter{channel->apps.any{it.packageName==channel.owner}}
-                if(visible.isEmpty())item(span={GridItemSpan(maxLineSpan)}){
-                    Text(if(channels==null){if(ar)"تحميل قنوات التطبيقات…" else "Loading app channels…"}else{if(ar)"لا توجد قنوات يتيحها نظام التلفاز لهذا اللانشر" else "No channels exposed to this launcher"},color=palette.textSecondary,fontSize=12.sp)
-                }
-                visible.forEach{channel->item(key="channel-"+channel.id,span={GridItemSpan(maxLineSpan)}){
-                    Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-                        Text(channel.name,color=palette.textPrimary,fontSize=16.sp)
-                        LazyRow(horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                            items(channel.programs){program->
-                                Surface(onClick={if(!AppChannels.open(context,channel.owner,program))viewModel.appRepository.launchApp(channel.owner)},
-                                    modifier=Modifier.width(180.dp),colors=ClickableSurfaceDefaults.colors(containerColor=palette.surface.copy(alpha=settings.cardOpacity),focusedContainerColor=palette.surfaceElevated)){
-                                    Column(Modifier.padding(8.dp)){
-                                        if(program.image.isNotBlank())AsyncImage(model=program.image,contentDescription=null,modifier=Modifier.fillMaxWidth().height(90.dp),contentScale=ContentScale.Crop)
-                                        Text(program.title,maxLines=2,overflow=TextOverflow.Ellipsis,color=palette.textPrimary,fontSize=12.sp)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }}
-            }
-        }
-    }
+private fun orderedForMove(apps:List<InstalledTvApp>,draft:InlineMove?):List<InstalledTvApp>{
+    if(draft==null)return apps
+    val map=apps.associateBy{it.packageName}
+    return draft.order.mapNotNull{map[it]}+apps.filterNot{it.packageName in draft.order}
 }
 
+fun tileWidth(settings:MiraSettings):Float=if(settings.appTileStyle==AppTileStyle.ICON) settings.appIconSizeDp+24f else settings.cardWidthDp
+fun tileHeight(settings:MiraSettings,listStyle:Boolean):Float=if(listStyle){
+    if(settings.appTileStyle==AppTileStyle.ICON)settings.appIconSizeDp+14f else (settings.cardHeightDp*.65f).coerceAtLeast(68f)
+}else if(settings.appTileStyle==AppTileStyle.ICON)settings.appIconSizeDp+32f else settings.cardHeightDp
+
+/** Grid column count respects the tile width and actual home area, independently of appearance. */
+fun homeColumns(settings:MiraSettings,widthDp:Float):Int {
+    if(settings.layoutStyle==AppLayoutStyle.LIST || settings.layoutStyle==AppLayoutStyle.HORIZONTAL_ROWS)return 1
+    val width=tileWidth(settings)
+    return minOf(settings.gridColumns,( (widthDp+settings.itemSpacingDp)/(width+settings.itemSpacingDp) ).toInt().coerceAtLeast(1))
+}
+// retained for callers/tests of legacy layouts
 fun homeColumns(style: AppLayoutStyle, preferred: Int, widthDp: Float): Int {
     if(style==AppLayoutStyle.LIST) return 1
     val compact=style==AppLayoutStyle.GRID
@@ -357,67 +343,173 @@ fun homeColumns(style: AppLayoutStyle, preferred: Int, widthDp: Float): Int {
 }
 
 @Composable
-private fun HomeAppRow(title:String, apps:List<InstalledTvApp>,settings:MiraSettings,palette:MiraPalette,viewModel:MainViewModel,onContext:(InstalledTvApp)->Unit){
-    Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-        if(title.isNotBlank()) Text(title,color=palette.textPrimary,fontSize=16.sp,fontWeight=FontWeight.SemiBold)
-        LazyRow(horizontalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(horizontal=4.dp,vertical=4.dp)){
-            items(apps,key={it.packageName}){app->TvAppCard(app,settings,palette,viewModel,onContext,Modifier.width(if(settings.layoutStyle==AppLayoutStyle.GRID) 106.dp else if(settings.layoutStyle==AppLayoutStyle.LIST) 180.dp else 196.dp), compact=settings.layoutStyle==AppLayoutStyle.GRID, listStyle=settings.layoutStyle==AppLayoutStyle.LIST)}
+private fun MoveStatus(draft:InlineMove,ar:Boolean,palette:MiraPalette,onConfirm:()->Unit,onCancel:()->Unit){
+    Row(Modifier.fillMaxWidth().background(palette.surface.copy(alpha=.86f),RoundedCornerShape(10.dp)).padding(6.dp),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        Icon(Icons.Default.OpenWith,null,tint=palette.primary,modifier=Modifier.size(21.dp))
+        Text(if(ar)"تحريك ${draft.index+1}/${draft.order.size} · الأسهم للتحريك، OK للحفظ، رجوع للإلغاء" else "Move ${draft.index+1}/${draft.order.size} · arrows move · OK saves · Back cancels",
+            fontSize=12.sp,color=palette.textPrimary,modifier=Modifier.weight(1f))
+        Button(onClick=onCancel){Text(if(ar)"إلغاء" else "Cancel")}
+        Button(onClick=onConfirm){Text(if(ar)"حفظ" else "Save")}
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:List<InstalledTvApp>,
+    ar:Boolean,viewModel:MainViewModel,onOpenContext:(InstalledTvApp,String)->Unit,onLayout:()->Unit,
+    modifier:Modifier=Modifier,query:String,onQueryChange:(String)->Unit,draft:InlineMove?,onDraftChange:(InlineMove)->Unit,onConfirm:()->Unit,onCancel:()->Unit) {
+    BoxWithConstraints(modifier.fillMaxHeight()) {
+        val columns=homeColumns(settings,maxWidth.value)
+        val rowLayout=settings.layoutStyle==AppLayoutStyle.HORIZONTAL_ROWS
+        val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
+        val context=LocalContext.current
+        val channels by produceState<List<AppChannel>?>(null,settings.showAppChannels,apps.map{it.packageName}){
+            value=if(settings.showAppChannels) runCatching{AppChannels.load(context)}.getOrDefault(emptyList()) else emptyList()
+        }
+        val gap=settings.itemSpacingDp.dp
+        val favorites=apps.filter{it.packageName in settings.favoritePackages}
+        val recent=apps.filter{it.lastUsedTime>0}.sortedByDescending{it.lastUsedTime}.take(8)
+        val folders=settings.folders.map{folder->folder.id to folder.packageNames.mapNotNull{id->apps.find{it.packageName==id}}}.filter{it.second.isNotEmpty()}
+        val sections=(settings.homeSectionOrder+listOf("favorites","recent","apps","folders")).distinct().filterNot{it in settings.hiddenHomeSections||it=="inputs"}
+        val movingColumns=if(draft?.section=="apps"&&!rowLayout)columns else (draft?.order?.size ?: 1).coerceAtLeast(1)
+        val state=rememberLazyGridState()
+        // Account for headers and full-span rows before the selected tile. Lazy grid
+        // only composes visible cells; scroll to a new position before requesting focus.
+        val appStart=sections.takeWhile{it!="apps"}.sumOf { section->
+            when(section){"favorites"->if(favorites.isNotEmpty())1 else 0;"recent"->if(recent.isNotEmpty())1 else 0;"folders"->folders.size;else->0}
+        }+1
+        LaunchedEffect(draft?.section,draft?.index,columns){
+            if(draft?.section=="apps"&&!rowLayout&&draft.index>=0){
+                val target=appStart+draft.index
+                if(state.layoutInfo.visibleItemsInfo.none{it.index==target})state.scrollToItem(target)
+            }
+        }
+        Column(Modifier.fillMaxSize().inlineReorderKeys(draft,movingColumns,rtl,onDraftChange,onConfirm),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            if(draft==null){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    Text(if(ar)"التطبيقات (${apps.size})" else "Apps (${apps.size})",color=palette.textPrimary,fontSize=16.sp,modifier=Modifier.weight(1f))
+                    ExpandableSearchField(query,onQueryChange,if(ar)"بحث عن تطبيق" else "Search apps",palette,Modifier.weight(1.4f),ar)
+                    TvIconAction(when(settings.layoutStyle){AppLayoutStyle.LIST->Icons.Default.ViewList;AppLayoutStyle.HORIZONTAL_ROWS->Icons.Default.ViewStream;else->Icons.Default.GridView},if(ar)"طريقة العرض" else "App layout",palette,onLayout)
+                }
+            }else MoveStatus(draft,ar,palette,onConfirm,onCancel)
+            LazyVerticalGrid(columns=GridCells.Fixed(columns),state=state,modifier=Modifier.weight(1f).fillMaxWidth(),
+                horizontalArrangement=Arrangement.spacedBy(gap),verticalArrangement=Arrangement.spacedBy(gap),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)){
+                sections.forEach{section->
+                    when(section){
+                        "favorites"->if(favorites.isNotEmpty())item(key="favorites",span={GridItemSpan(maxLineSpan)}){
+                            HomeAppRow(if(ar)"التطبيقات المفضلة" else "Favorites",favorites,settings,palette,viewModel,{onOpenContext(it,"favorites")},
+                                draft?.takeIf{it.section=="favorites"},onDraftChange,onConfirm)
+                        }
+                        "recent"->if(recent.isNotEmpty())item(key="recent",span={GridItemSpan(maxLineSpan)}){
+                            HomeAppRow(if(ar)"المستخدمة مؤخراً" else "Recently used",recent,settings,palette,viewModel,{onOpenContext(it,"recent")})
+                        }
+                        "apps"->{
+                            item(key="apps-heading",span={GridItemSpan(maxLineSpan)}){
+                                Text(if(ar)"كل التطبيقات" else "All apps",color=palette.textPrimary,fontSize=16.sp,fontWeight=FontWeight.SemiBold)
+                            }
+                            val appDraft=draft?.takeIf{it.section=="apps"}
+                            if(rowLayout)item(key="all-apps-row",span={GridItemSpan(maxLineSpan)}){
+                                HomeAppRow("",apps,settings,palette,viewModel,{onOpenContext(it,"apps")},appDraft,onDraftChange,onConfirm)
+                            }else items(orderedForMove(apps,appDraft),key={"app-"+it.packageName}){app->
+                                Box(Modifier.animateItem().fillMaxWidth().zIndex(if(appDraft?.selectedId==app.packageName)2f else 0f),contentAlignment=Alignment.Center){
+                                    TvAppCard(app,settings,palette,viewModel,{onOpenContext(it,"apps")},
+                                        if(settings.layoutStyle==AppLayoutStyle.LIST)Modifier.fillMaxWidth() else Modifier.width(tileWidth(settings).dp),
+                                        listStyle=settings.layoutStyle==AppLayoutStyle.LIST,draft=appDraft,onDraftChange=onDraftChange,onConfirm=onConfirm)
+                                }
+                            }
+                            if(apps.isEmpty())item(span={GridItemSpan(maxLineSpan)}){Text(if(ar)"لا توجد تطبيقات مطابقة" else "No matching apps",color=palette.textSecondary)}
+                        }
+                        "folders"->folders.forEach{(id,list)->
+                            val folder=settings.folders.first{it.id==id}
+                            item(key="folder-"+id,span={GridItemSpan(maxLineSpan)}){
+                                HomeAppRow(folder.name,list,settings,palette,viewModel,{onOpenContext(it,"folder:"+id)},draft?.takeIf{it.section=="folder:"+id},onDraftChange,onConfirm)
+                            }
+                        }
+                    }
+                }
+                if(settings.showAppChannels){
+                    val visible=channels.orEmpty().filter{channel->apps.any{it.packageName==channel.owner}}
+                    if(visible.isEmpty())item(span={GridItemSpan(maxLineSpan)}){
+                        Text(if(channels==null){if(ar)"تحميل قنوات التطبيقات…" else "Loading app channels…"}else{if(ar)"لا توجد قنوات يتيحها نظام التلفاز لهذا اللانشر" else "No channels exposed to this launcher"},color=palette.textSecondary,fontSize=12.sp)
+                    }
+                    visible.forEach{channel->item(key="channel-"+channel.id,span={GridItemSpan(maxLineSpan)}){
+                        Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+                            Text(channel.name,color=palette.textPrimary,fontSize=16.sp)
+                            LazyRow(horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                                items(channel.programs){program->
+                                    Surface(onClick={if(!AppChannels.open(context,channel.owner,program))viewModel.appRepository.launchApp(channel.owner)},modifier=Modifier.width(180.dp),
+                                        colors=ClickableSurfaceDefaults.colors(containerColor=palette.surface.copy(alpha=settings.cardOpacity),focusedContainerColor=palette.surfaceElevated)){
+                                        Column(Modifier.padding(8.dp)){
+                                            if(program.image.isNotBlank())AsyncImage(model=program.image,contentDescription=null,modifier=Modifier.fillMaxWidth().height(90.dp),contentScale=ContentScale.Crop)
+                                            Text(program.title,maxLines=2,overflow=TextOverflow.Ellipsis,color=palette.textPrimary,fontSize=12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }}
+                }
+            }
         }
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun AppsManagerSection(
-    settings: MiraSettings,
-    palette: MiraPalette,
-    query: String,
-    onQueryChange: (String) -> Unit,
-    apps: List<InstalledTvApp>,
-    isArabic: Boolean,
-    includeHidden: Boolean,
-    onToggleHidden: () -> Unit,
-    viewModel: MainViewModel,
-    onOpenContext: (InstalledTvApp) -> Unit
-) {
-    fun l(ar: String, en: String) = if (isArabic) ar else en
-    val spacing = settings.itemSpacingDp.coerceIn(4f, 28f).dp
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(value = query, onValueChange = onQueryChange,
-            placeholder = { Text(l("ابحث عن تطبيق", "Search apps")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item { Button(onClick = onToggleHidden) { Text(if (includeHidden) l("إخفاء المخفية", "Hide hidden") else l("إظهار المخفية", "Show hidden")) } }
-            items(AppSortOrder.entries) { order ->
-                Button(onClick = { viewModel.updateSettings { it.copy(sortOrder = order) } }) {
-                    Text((if (settings.sortOrder == order) "✓ " else "") + order.name.lowercase().replace('_', ' '))
-                }
-            }
-            items(AppLayoutStyle.entries) { style ->
-                Button(onClick = { viewModel.updateSettings { it.copy(layoutStyle = style) } }) {
-                    Text((if (settings.layoutStyle == style) "✓ " else "") + style.name.lowercase().replace('_', ' '))
-                }
+private fun HomeAppRow(title:String,apps:List<InstalledTvApp>,settings:MiraSettings,palette:MiraPalette,viewModel:MainViewModel,onContext:(InstalledTvApp)->Unit,
+                       draft:InlineMove?=null,onDraftChange:(InlineMove)->Unit={},onConfirm:()->Unit={}){
+    val state=rememberLazyListState()
+    LaunchedEffect(draft?.index){
+        if(draft!=null&&draft.index>=0&&state.layoutInfo.visibleItemsInfo.none{it.index==draft.index})state.scrollToItem(draft.index)
+    }
+    Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+        if(title.isNotBlank())Text(title,color=palette.textPrimary,fontSize=16.sp,fontWeight=FontWeight.SemiBold)
+        LazyRow(state=state,horizontalArrangement=Arrangement.spacedBy(settings.itemSpacingDp.dp),contentPadding=PaddingValues(horizontal=7.dp,vertical=7.dp)){
+            items(orderedForMove(apps,draft),key={it.packageName}){app->
+                TvAppCard(app,settings,palette,viewModel,onContext,Modifier.animateItem().zIndex(if(draft?.selectedId==app.packageName)2f else 0f).width(tileWidth(settings).dp),
+                    draft=draft,onDraftChange=onDraftChange,onConfirm=onConfirm)
             }
         }
-        if (apps.isEmpty()) Text(l("لا توجد تطبيقات مطابقة", "No matching apps"), color = palette.textSecondary)
-        when (settings.layoutStyle) {
-            AppLayoutStyle.CARDS, AppLayoutStyle.GRID -> LazyVerticalGrid(
-                columns = GridCells.Fixed(if (settings.layoutStyle == AppLayoutStyle.CARDS) settings.gridColumns.coerceIn(2, 7) else (settings.gridColumns + 2).coerceIn(3, 9)),
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(spacing),
-                verticalArrangement = Arrangement.spacedBy(spacing)
-            ) {
-                items(apps, key = { it.packageName }) { app ->
-                    TvAppCard(app, settings, palette, viewModel, onOpenContext, Modifier.fillMaxWidth(), compact = settings.layoutStyle == AppLayoutStyle.GRID)
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun AppsManagerSection(settings:MiraSettings,palette:MiraPalette,query:String,onQueryChange:(String)->Unit,apps:List<InstalledTvApp>,
+                               isArabic:Boolean,includeHidden:Boolean,onToggleHidden:()->Unit,viewModel:MainViewModel,onOpenContext:(InstalledTvApp)->Unit,
+                               draft:InlineMove?,onDraftChange:(InlineMove)->Unit,onConfirm:()->Unit,onCancel:()->Unit){
+    fun l(a:String,e:String)=if(isArabic)a else e
+    BoxWithConstraints(Modifier.fillMaxSize()){
+        val columns=homeColumns(settings,maxWidth.value)
+        val isRow=settings.layoutStyle==AppLayoutStyle.HORIZONTAL_ROWS
+        val movingColumns=if(isRow)(draft?.order?.size?:1)else columns
+        val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
+        val state=rememberLazyGridState()
+        LaunchedEffect(draft?.index){
+            if(!isRow&&draft!=null&&draft.index>=0&&state.layoutInfo.visibleItemsInfo.none{it.index==draft.index})state.scrollToItem(draft.index)
+        }
+        Column(Modifier.fillMaxSize().inlineReorderKeys(draft,movingColumns,rtl,onDraftChange,onConfirm),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            if(draft!=null) MoveStatus(draft,isArabic,palette,onConfirm,onCancel)
+            else{
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    ExpandableSearchField(query,onQueryChange,l("بحث عن تطبيق","Search apps"),palette,Modifier.weight(1f),isArabic)
+                    Button(onClick=onToggleHidden){Text(if(includeHidden)l("إخفاء المخفية","Hide hidden")else l("إظهار المخفية","Show hidden"))}
+                }
+                LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    items(AppSortOrder.entries){order->Button(onClick={viewModel.updateSettings{it.copy(sortOrder=order)}}){Text((if(settings.sortOrder==order)"✓ " else "")+order.name.lowercase().replace('_',' '))}}
+                    items(AppLayoutStyle.available){style->Button(onClick={viewModel.updateSettings{it.copy(layoutStyle=style)}}){Text((if(settings.layoutStyle==style)"✓ " else "")+layoutLabel(style,isArabic))}}
+                    items(AppTileStyle.entries){style->Button(onClick={viewModel.updateSettings{it.copy(appTileStyle=style)}}){Text((if(settings.appTileStyle==style)"✓ " else "")+tileLabel(style,isArabic))}}
                 }
             }
-            AppLayoutStyle.LIST -> LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(apps, key = { it.packageName }) { app ->
-                    TvAppCard(app,settings,palette,viewModel,onOpenContext,Modifier.fillMaxWidth(),listStyle=true)
-                }
-            }
-            AppLayoutStyle.HORIZONTAL_ROWS -> LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(spacing)) {
-                items(apps.chunked(settings.gridColumns.coerceIn(2, 7))) { group ->
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(spacing)) {
-                        items(group, key = { it.packageName }) { app -> TvAppCard(app, settings, palette, viewModel, onOpenContext) }
+            if(apps.isEmpty())Text(l("لا توجد تطبيقات مطابقة","No matching apps"),color=palette.textSecondary)
+            if(isRow)HomeAppRow("",apps,settings,palette,viewModel,onOpenContext,draft,onDraftChange,onConfirm)
+            else LazyVerticalGrid(columns=GridCells.Fixed(columns),state=state,modifier=Modifier.weight(1f).fillMaxWidth(),
+                horizontalArrangement=Arrangement.spacedBy(settings.itemSpacingDp.dp),verticalArrangement=Arrangement.spacedBy(settings.itemSpacingDp.dp),contentPadding=PaddingValues(6.dp)){
+                items(orderedForMove(apps,draft),key={it.packageName}){app->
+                    Box(Modifier.animateItem().fillMaxWidth().zIndex(if(draft?.selectedId==app.packageName)2f else 0f),contentAlignment=Alignment.Center){
+                        TvAppCard(app,settings,palette,viewModel,onOpenContext,if(settings.layoutStyle==AppLayoutStyle.LIST)Modifier.fillMaxWidth()else Modifier.width(tileWidth(settings).dp),
+                            listStyle=settings.layoutStyle==AppLayoutStyle.LIST,draft=draft,onDraftChange=onDraftChange,onConfirm=onConfirm)
                     }
                 }
             }
@@ -426,82 +518,91 @@ private fun AppsManagerSection(
 }
 
 @Composable
-internal fun TvAppCard(
-    app: InstalledTvApp,
-    settings: MiraSettings,
-    palette: MiraPalette,
-    viewModel: MainViewModel,
-    onOpenContext: (InstalledTvApp) -> Unit,
-    cardModifier: Modifier = Modifier.width(196.dp),
-    compact: Boolean = false,
-    listStyle: Boolean = false
-) {
-    val radius=settings.cardCornerRadiusDp.dp
-    val shape = RoundedCornerShape(radius)
-    val focusShape = if(settings.appFocusShape == com.mokhalad.miratvlauncher.settings.AppFocusShape.ROUND) RoundedCornerShape(50) else RoundedCornerShape(0.dp)
-    val background = if(settings.showAppCardBackground) palette.surface.copy(alpha=settings.cardOpacity) else Color.Transparent
-    var focused by remember { mutableStateOf(false) }
-    val launch = { viewModel.appRepository.launchApp(app.packageName); Unit }
-    Surface(onClick=launch,onLongClick={onOpenContext(app)},
-        modifier=cardModifier.height(if(listStyle) 60.dp else if(compact) 94.dp else settings.cardHeightDp.dp)
-            .onFocusChanged{focused=it.hasFocus}.remoteReleaseClick(launch,{onOpenContext(app)}),
-        colors=ClickableSurfaceDefaults.colors(containerColor=background,focusedContainerColor=if(settings.showAppCardBackground) palette.surfaceElevated.copy(alpha=settings.cardOpacity) else Color.Transparent),
-        border=ClickableSurfaceDefaults.border(focusedBorder=if(!settings.showAppCardBackground&&!listStyle) Border(BorderStroke(0.dp,Color.Transparent),shape=focusShape) else Border(BorderStroke(3.dp,palette.focusBorder),shape=focusShape)),
+internal fun TvAppCard(app:InstalledTvApp,settings:MiraSettings,palette:MiraPalette,viewModel:MainViewModel,
+    onOpenContext:(InstalledTvApp)->Unit,cardModifier:Modifier=Modifier.width(tileWidth(settings).dp),listStyle:Boolean=false,
+    draft:InlineMove?=null,onDraftChange:(InlineMove)->Unit={},onConfirm:()->Unit={}){
+    val shape=RoundedCornerShape(settings.cardCornerRadiusDp.dp)
+    val focusShape=if(settings.appFocusShape==AppFocusShape.ROUND)RoundedCornerShape(50)else RoundedCornerShape(0.dp)
+    val iconStyle=settings.appTileStyle==AppTileStyle.ICON
+    val picked=draft?.selectedId==app.packageName
+    val focus=remember{FocusRequester()}
+    var focused by remember{mutableStateOf(false)}
+    LaunchedEffect(picked){if(picked){delay(150);runCatching{focus.requestFocus()}}}
+    val scale by animateFloatAsState(if(picked&&!settings.disableAllEffects)1.08f else 1f,label="move-scale")
+    val opacity by animateFloatAsState(if(draft!=null&&!picked).60f else 1f,label="move-alpha")
+    val launch:()->Unit={
+        if(draft!=null){
+            if(picked)onConfirm() else onDraftChange(draft.moveTo(draft.order.indexOf(app.packageName)))
+        }else viewModel.appRepository.launchApp(app.packageName)
+    }
+    val contextClick:()->Unit={if(draft==null)onOpenContext(app)}
+    Surface(onClick=launch,onLongClick=contextClick,
+        modifier=cardModifier.height(tileHeight(settings,listStyle).dp)
+            .graphicsLayer{scaleX=scale;scaleY=scale;alpha=opacity}.focusRequester(focus).onFocusChanged{focused=it.hasFocus}
+            .remoteReleaseClick(launch,contextClick),
+        colors=ClickableSurfaceDefaults.colors(containerColor=if(!iconStyle&&settings.showAppCardBackground)palette.surface.copy(alpha=settings.cardOpacity)else Color.Transparent,
+            focusedContainerColor=if(!iconStyle&&settings.showAppCardBackground)palette.surfaceElevated.copy(alpha=settings.cardOpacity)else Color.Transparent),
+        border=ClickableSurfaceDefaults.border(focusedBorder=Border(BorderStroke(if(iconStyle)0.dp else 3.dp,if(iconStyle)Color.Transparent else palette.focusBorder),shape=focusShape)),
         shape=ClickableSurfaceDefaults.shape(shape)){
-        AppTileContent(app,settings,palette,viewModel,compact,listStyle,focused)
+        Box(Modifier.fillMaxSize().then(if(picked&&!iconStyle)Modifier.border(3.dp,palette.primary,focusShape)else Modifier)){
+            AppTileContent(app,settings,palette,viewModel,listStyle,focused||picked)
+            if(picked)Icon(Icons.Default.OpenWith,if(settings.languageCode=="ar")"جار التحريك"else "Moving",tint=palette.primary,modifier=Modifier.align(Alignment.TopEnd).padding(3.dp).size(18.dp))
+        }
     }
 }
 
 @Composable
-internal fun AppTileContent(app:InstalledTvApp,settings:MiraSettings,palette:MiraPalette,viewModel:MainViewModel,compact:Boolean,listStyle:Boolean,focused:Boolean=false){
-    val iconOnly = compact || listStyle || !settings.showAppCardBackground
-    val bitmap by produceState<ImageBitmap?>(null,app.packageName,iconOnly){
+private fun AppTileContent(app:InstalledTvApp,settings:MiraSettings,palette:MiraPalette,viewModel:MainViewModel,listStyle:Boolean,focused:Boolean){
+    val iconStyle=settings.appTileStyle==AppTileStyle.ICON
+    val bitmap by produceState<ImageBitmap?>(null,app.packageName,iconStyle){
         value=withContext(Dispatchers.IO){
-            val drawable=if(iconOnly)viewModel.appRepository.getAppIcon(app.packageName) else viewModel.appRepository.getAppBannerOrIcon(app.packageName)
-            runCatching{drawable?.let { synchronized(it){it.toBitmap(width=if(iconOnly)96 else 240,height=if(iconOnly)96 else 135).asImageBitmap()} }}.getOrNull()
+            val drawable=if(iconStyle)viewModel.appRepository.getAppIcon(app.packageName)else viewModel.appRepository.getAppBannerOrIcon(app.packageName)
+            runCatching{drawable?.let{synchronized(it){
+                val iw=it.intrinsicWidth.coerceAtLeast(1);val ih=it.intrinsicHeight.coerceAtLeast(1)
+                val max=if(iconStyle)160 else 320
+                val ratio=max.toFloat()/maxOf(iw,ih)
+                it.toBitmap(width=(iw*ratio).toInt().coerceAtLeast(1),height=(ih*ratio).toInt().coerceAtLeast(1)).asImageBitmap()
+            }}}.getOrNull()
+        }
+    }
+    val marker=if(settings.appFocusShape==AppFocusShape.ROUND)androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(0.dp)
+    @Composable fun Artwork(modifier:Modifier){
+        Box(modifier.then(if(iconStyle&&focused)Modifier.border(3.dp,palette.focusBorder,marker)else Modifier).padding(if(iconStyle)5.dp else 0.dp),contentAlignment=Alignment.Center){
+            bitmap?.let{Image(it,app.label,contentScale=ContentScale.Fit,modifier=Modifier.fillMaxSize())}
+                ?:Text(app.label.take(2).uppercase(),color=palette.primary,fontWeight=FontWeight.Bold)
+        }
+    }
+    @Composable fun Labels(modifier:Modifier){
+        Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)){
+            Text(app.label,color=palette.textPrimary,fontSize=if(listStyle)15.sp else 12.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
+            if(app.packageName in settings.favoritePackages)Icon(Icons.Default.Star,null,tint=palette.primary,modifier=Modifier.size(15.dp))
+            if(app.packageName in settings.hiddenPackages)Icon(Icons.Default.VisibilityOff,null,tint=palette.textSecondary,modifier=Modifier.size(15.dp))
         }
     }
     if(listStyle){
-        Row(Modifier.fillMaxSize().padding(horizontal=12.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-            Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(if(settings.showAppCardBackground) palette.surfaceElevated.copy(alpha=settings.cardOpacity) else Color.Transparent),contentAlignment=Alignment.Center){
-                bitmap?.let{Image(it,app.label,contentScale=ContentScale.Fit,modifier=Modifier.fillMaxSize())}
-                    ?:Text(app.label.take(2),color=palette.primary)
-            }
-            Text(app.label,color=palette.textPrimary,fontSize=15.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
-            if(app.packageName in settings.favoritePackages)Icon(Icons.Default.Star,null,tint=palette.primary,modifier=Modifier.size(18.dp))
-            if(app.packageName in settings.hiddenPackages)Icon(Icons.Default.VisibilityOff,null,tint=palette.textSecondary,modifier=Modifier.size(18.dp))
+        Row(Modifier.fillMaxSize().padding(7.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+            Artwork(if(iconStyle)Modifier.size(settings.appIconSizeDp.dp)else Modifier.width((settings.cardWidthDp*.75f).dp).fillMaxHeight())
+            Labels(Modifier.weight(1f))
         }
-    }else{
-        Column(Modifier.fillMaxSize().padding(8.dp),verticalArrangement=Arrangement.SpaceBetween){
-            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(9.dp)).background(if(settings.showAppCardBackground) palette.surfaceElevated.copy(alpha=settings.cardOpacity) else Color.Transparent),contentAlignment=Alignment.Center){
-                if(!settings.showAppCardBackground){
-                    val marker=if(settings.appFocusShape==com.mokhalad.miratvlauncher.settings.AppFocusShape.ROUND) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(0.dp)
-                    Box(Modifier.fillMaxHeight(.94f).aspectRatio(1f).then(if(focused) Modifier.border(3.dp,palette.focusBorder,marker) else Modifier).padding(5.dp),contentAlignment=Alignment.Center){
-                        bitmap?.let{Image(it,app.label,contentScale=ContentScale.Fit,modifier=Modifier.fillMaxSize())}?:Text(app.label.take(2).uppercase(),color=palette.primary)
-                    }
-                }else bitmap?.let{Image(it,app.label,contentScale=ContentScale.Fit,modifier=Modifier.fillMaxSize())}
-                    ?:Text(app.label.take(2).uppercase(),color=palette.primary,fontWeight=FontWeight.Bold)
-            }
-            Spacer(Modifier.height(5.dp))
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                Text(app.label,color=palette.textPrimary,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
-                if(app.packageName in settings.favoritePackages)Icon(Icons.Default.Star,null,tint=palette.primary,modifier=Modifier.size(15.dp))
-                if(app.packageName in settings.hiddenPackages)Icon(Icons.Default.VisibilityOff,null,tint=palette.textSecondary,modifier=Modifier.size(15.dp))
-            }
+    }else Column(Modifier.fillMaxSize().padding(7.dp),horizontalAlignment=Alignment.CenterHorizontally){
+        Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){
+            Artwork(if(iconStyle)Modifier.size(settings.appIconSizeDp.dp)else Modifier.fillMaxSize())
         }
+        Spacer(Modifier.height(4.dp))
+        Labels(Modifier.fillMaxWidth())
     }
 }
 
 @Composable
 private fun AppContextDialog(app:InstalledTvApp,settings:MiraSettings,palette:MiraPalette,isArabic:Boolean,
     onDismiss:()->Unit,onOpen:()->Unit,onToggleFavorite:()->Unit,onToggleHidden:()->Unit,onStartMove:()->Unit,
-    onAddFolder:(String)->Unit,onAppInfo:()->Unit,onUninstall:()->Unit){
+    onAddFolder:(String)->Unit,onAppInfo:()->Unit,onUninstall:()->Unit,canMove:Boolean=true){
     fun l(a:String,e:String)=if(isArabic)a else e
     FloatingMenu(app.label,palette,isArabic,onDismiss){
         Text("${app.packageName} · v${app.versionName} · ${ByteFormatter.format(app.estimatedApkSizeBytes)}",color=palette.textSecondary,fontSize=12.sp)
         Button(onClick=onOpen,modifier=Modifier.fillMaxWidth()){Text(l("فتح التطبيق","Open app"))}
         Button(onClick=onToggleFavorite,modifier=Modifier.fillMaxWidth()){Text(if(app.packageName in settings.favoritePackages)l("إزالة من المفضلة","Remove from favorites")else l("إضافة للمفضلة","Add to favorites"))}
-        Button(onClick=onStartMove,enabled=app.packageName !in settings.hiddenPackages,modifier=Modifier.fillMaxWidth()){
+        Button(onClick=onStartMove,enabled=canMove && app.packageName !in settings.hiddenPackages,modifier=Modifier.fillMaxWidth()){
             Icon(Icons.Default.OpenWith,null);Spacer(Modifier.width(10.dp));Text(l("تحريك التطبيق","Move app"))
         }
         Button(onClick=onToggleHidden,modifier=Modifier.fillMaxWidth()){Text(if(app.packageName in settings.hiddenPackages)l("إظهار التطبيق","Show app")else l("إخفاء التطبيق","Hide app"))}

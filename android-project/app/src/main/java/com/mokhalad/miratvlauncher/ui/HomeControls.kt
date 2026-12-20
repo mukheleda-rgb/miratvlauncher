@@ -8,6 +8,8 @@ import android.net.Uri
 import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -173,16 +175,49 @@ fun layoutLabel(style: AppLayoutStyle, ar: Boolean) = when (style) {
     AppLayoutStyle.HORIZONTAL_ROWS -> if (ar) "صف أفقي" else "Horizontal row"
 }
 
+fun tileLabel(style:AppTileStyle,ar:Boolean)=when(style){
+    AppTileStyle.CARD->if(ar)"بطاقة" else "Card"
+    AppTileStyle.ICON->if(ar)"أيقونة عادية" else "App icon"
+}
+
 @Composable
 fun LayoutChooser(settings: MiraSettings, palette: MiraPalette, ar: Boolean, viewModel: MainViewModel, onDismiss: () -> Unit) {
     FloatingMenu(if (ar) "طريقة العرض" else "App layout", palette, ar, onDismiss) {
-        AppLayoutStyle.entries.forEach { style ->
-            Button(onClick = { viewModel.updateSettings { it.copy(layoutStyle = style) }; onDismiss() }, modifier = Modifier.fillMaxWidth()) {
-                Icon(when(style) { AppLayoutStyle.CARDS -> Icons.Default.Dashboard; AppLayoutStyle.LIST -> Icons.Default.ViewList; AppLayoutStyle.HORIZONTAL_ROWS -> Icons.Default.ViewStream; else -> Icons.Default.GridView }, null)
+        Text(if(ar)"ترتيب التطبيقات" else "Arrangement",color=palette.primary)
+        AppLayoutStyle.available.forEach { style ->
+            Button(onClick = { viewModel.updateSettings { it.copy(layoutStyle = style) } }, modifier = Modifier.fillMaxWidth()) {
+                Icon(when(style) { AppLayoutStyle.LIST -> Icons.Default.ViewList; AppLayoutStyle.HORIZONTAL_ROWS -> Icons.Default.ViewStream; else -> Icons.Default.GridView }, null)
                 Spacer(Modifier.width(12.dp)); Text(layoutLabel(style, ar), Modifier.weight(1f))
                 if (settings.layoutStyle == style) Icon(Icons.Default.Check, null)
             }
         }
+        Text(if(ar)"شكل أيقونة التطبيق" else "Tile appearance",color=palette.primary)
+        AppTileStyle.entries.forEach{style->
+            Button(onClick={viewModel.updateSettings{it.copy(appTileStyle=style)}},modifier=Modifier.fillMaxWidth()){
+                Icon(if(style==AppTileStyle.CARD)Icons.Default.Dashboard else Icons.Default.Apps,null)
+                Spacer(Modifier.width(12.dp));Text(tileLabel(style,ar),Modifier.weight(1f))
+                if(settings.appTileStyle==style)Icon(Icons.Default.Check,null)
+            }
+        }
+        Button(onClick=onDismiss){Text(if(ar)"تم" else "Done")}
+    }
+}
+
+/** A search field occupies no space until the user opens it. Back/close clears its filter. */
+@Composable
+fun ExpandableSearchField(value:String,onChange:(String)->Unit,label:String,palette:MiraPalette,modifier:Modifier=Modifier,ar:Boolean=false){
+    var expanded by remember { mutableStateOf(value.isNotBlank()) }
+    val focus=remember{FocusRequester()}
+    val keyboard=LocalSoftwareKeyboardController.current
+    fun close(){expanded=false;onChange("");keyboard?.hide()}
+    BackHandler(enabled=expanded){close()}
+    Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        if(expanded){
+            OutlinedTextField(value=value,onValueChange=onChange,singleLine=true,placeholder={Text(label)},
+                modifier=Modifier.weight(1f).focusRequester(focus))
+            LaunchedEffect(Unit){delay(100);runCatching{focus.requestFocus()}}
+            TvIconAction(Icons.Default.Close,if(ar)"إغلاق البحث" else "Close search",palette,{close()})
+        }else TvIconAction(Icons.Default.Search,label,palette,{expanded=true})
     }
 }
 

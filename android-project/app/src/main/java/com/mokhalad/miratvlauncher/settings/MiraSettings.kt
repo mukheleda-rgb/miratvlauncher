@@ -13,13 +13,16 @@ enum class OperationMode {
 }
 
 @Serializable
-enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING, ONLINE }
+enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING, ONLINE;
+    companion object { val available = listOf(NONE, SHARED, ROTATING, ONLINE) }
+}
 
 @Serializable enum class WallpaperSource { COMMONS, OPENVERSE, NASA_EPIC, BING, GOOGLE_PHOTOS, PIKWIZARD, PIXABAY, PEXELS, LIFE_OF_PIX;
     companion object {
         val available = listOf(BING, GOOGLE_PHOTOS, PIKWIZARD, PIXABAY, PEXELS, LIFE_OF_PIX, NASA_EPIC)
     }
 }
+@Serializable enum class AppTileStyle { CARD, ICON }
 @Serializable enum class AppFocusShape { ROUND, SQUARE }
 @Serializable enum class HomeWidget { MATCHES, PRAYER, NEWS, WEATHER, DEVICE, DATE }
 @Serializable enum class WidgetSide { START, END }
@@ -29,7 +32,8 @@ enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING, ONLIN
 
 @Serializable
 enum class AppLayoutStyle {
-    CARDS, GRID, LIST, HORIZONTAL_ROWS
+    CARDS, GRID, LIST, HORIZONTAL_ROWS;
+    companion object { val available = listOf(GRID, HORIZONTAL_ROWS, LIST) }
 }
 
 @Serializable
@@ -93,7 +97,7 @@ data class CustomInputMeta(
 
 @Serializable
 data class MiraSettings(
-    val version: Int = 2,
+    val version: Int = 3,
     val operationMode: OperationMode = OperationMode.COMBINED,
     val languageCode: String = "ar",
     val themeId: MiraThemeId = MiraThemeId.OCEAN_BLUE,
@@ -111,6 +115,9 @@ data class MiraSettings(
     val clock24Hour: Boolean = true,
     val gridColumns: Int = 5,
     val cardHeightDp: Float = 128f,
+    val cardWidthDp: Float = 196f,
+    val appIconSizeDp: Float = 76f,
+    val appTileStyle: AppTileStyle = AppTileStyle.CARD,
     val itemSpacingDp: Float = 16f,
     val disableAllEffects: Boolean = false,
     val lowResourceMode: Boolean = false,
@@ -165,6 +172,7 @@ data class MiraSettings(
     val savedOnlineWallpapers: List<OnlineWallpaper> = emptyList(),
     val sectionWallpapers: Map<String, String> = emptyMap(),
     val rotatingWallpapers: List<String> = emptyList(),
+    val wallpaperRotationIndex: Int = 0,
     val wallpaperDimAlpha: Float = 0.45f,
     val wallpaperBlurDp: Float = 0f,
     val extractPaletteFromWallpaper: Boolean = false,
@@ -208,7 +216,12 @@ fun MiraSettings.sanitized(): MiraSettings {
     val home = listOf("favorites", "recent", "inputs", "apps", "folders")
     val quick = defaults.quickSettingOrder
     return copy(
-        version = 2,
+        version = 3,
+        layoutStyle = if(layoutStyle == AppLayoutStyle.CARDS) AppLayoutStyle.GRID else layoutStyle,
+        appTileStyle = if(version < 3 && (layoutStyle == AppLayoutStyle.GRID || !showAppCardBackground)) AppTileStyle.ICON else appTileStyle,
+        wallpaperMode = if(wallpaperMode in WallpaperMode.available) wallpaperMode else WallpaperMode.SHARED,
+        wallpaperUri = if(wallpaperMode == WallpaperMode.PER_SECTION) sectionWallpapers["HOME"] ?: wallpaperUri ?: sectionWallpapers.values.firstOrNull() else wallpaperUri,
+        wallpaperRotationIndex = if(rotatingWallpapers.isEmpty()) 0 else wallpaperRotationIndex.coerceIn(0,rotatingWallpapers.lastIndex),
         languageCode = if (languageCode.startsWith("ar")) "ar" else "en",
         titleFontSizeSp = safe(titleFontSizeSp, 24f, 52f, 38f),
         bodyFontScale = safe(bodyFontScale, .85f, 1.3f, 1f),
@@ -221,7 +234,9 @@ fun MiraSettings.sanitized(): MiraSettings {
         weatherCity = (if(version<2)widgetCity else weatherCity).trim().take(60).ifBlank { "Basra" },
         weatherCountry = (if(version<2)widgetCountry else weatherCountry).trim().take(60).ifBlank { "Iraq" },
         gridColumns = gridColumns.coerceIn(2, 7),
-        cardHeightDp = safe(cardHeightDp, 90f, 180f, 128f),
+        cardHeightDp = safe(cardHeightDp, 80f, 220f, 128f),
+        cardWidthDp = safe(cardWidthDp, 100f, 300f, 196f),
+        appIconSizeDp = safe(appIconSizeDp, 40f, 140f, 76f),
         itemSpacingDp = safe(itemSpacingDp, 4f, 28f, 16f),
         animationSpeedFactor = safe(animationSpeedFactor, .5f, 2f, 1f),
         overlayWidthDp = safe(overlayWidthDp, 280f, 520f, 360f),
@@ -252,3 +267,5 @@ fun MiraSettings.sanitized(): MiraSettings {
         rotatingWallpapers = rotatingWallpapers.filter { it.startsWith("content:") }.distinct().take(20)
     )
 }
+
+fun nextRotationIndex(index:Int,count:Int):Int = if(count<=0)0 else if(index !in 0 until count)0 else (index+1)%count

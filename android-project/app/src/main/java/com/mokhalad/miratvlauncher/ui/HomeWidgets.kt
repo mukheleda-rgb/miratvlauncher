@@ -250,15 +250,15 @@ fun WidgetSettingsPanel(id: HomeWidget, settings: MiraSettings, palette: MiraPal
                     if(settings.showTeamBadges) TeamBadge(team.badge); Text(team.name, Modifier.weight(1f)); Icon(Icons.Default.RemoveCircleOutline, l("إزالة","Remove"))
                 }
             }
-            OutlinedTextField(value=query,onValueChange={query=it.take(70)}, label={Text(l("اسم الفريق بالإنجليزية","Team name in English"))},singleLine=true,modifier=Modifier.fillMaxWidth())
-            Button(onClick={search(query)},enabled=!searching && query.trim().length>=2) { Text(if(searching) l("جاري البحث…","Searching…") else l("بحث","Search")) }
+            ExpandableSearchField(query,{query=it.take(70)},l("اسم الفريق بالإنجليزية","Team name in English"),palette,Modifier.fillMaxWidth(),ar)
+            if(query.isNotBlank()) Button(onClick={search(query)},enabled=!searching && query.trim().length>=2) { Text(if(searching) l("جاري البحث…","Searching…") else l("بحث","Search")) }
             Button(onClick={viewModel.updateSettings{it.copy(showTeamBadges=!it.showTeamBadges)}}){Text((if(settings.showTeamBadges)"✓ " else "")+l("شعارات الفرق والمنتخبات","Team and national badges"))}
             Text(l("الدوريات والبطولات","Leagues & competitions"),color=palette.primary)
             if(league!=null){
                 Button(onClick={league=null;results=emptyList();teamPage=0},enabled=!searching){Text(l("رجوع للدوريات","Back to leagues"))}
                 Text(league?.name.orEmpty(),color=palette.primary)
             }else{
-                OutlinedTextField(value=leagueFilter,onValueChange={leagueFilter=it.take(70);leaguePage=0},label={Text(l("بحث عن دوري أو بطولة","Find league or competition"))},singleLine=true,modifier=Modifier.fillMaxWidth())
+                ExpandableSearchField(leagueFilter,{leagueFilter=it.take(70);leaguePage=0},l("بحث عن دوري أو بطولة","Find league or competition"),palette,Modifier.fillMaxWidth(),ar)
                 if(loadingLeagues)Text(l("تحميل الدوريات…","Loading leagues…"))
                 if(leagueError)Button(onClick={loadLeagues()}){Text(l("تعذر التحميل؛ إعادة المحاولة","Retry leagues"))}
                 val filtered=leagues.filter{it.name.contains(leagueFilter,true)||it.alternate.contains(leagueFilter,true)}
