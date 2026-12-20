@@ -109,14 +109,18 @@ class OnlineWallpaperRepository(private val context: Context) {
             WallpaperSource.NASA_EPIC -> nasaEpic()
             WallpaperSource.BING -> bing()
             WallpaperSource.NASA_IMAGES -> nasaImages()
+            WallpaperSource.PICSUM -> picsum()
+            WallpaperSource.WIKIMEDIA_POTD -> wikimediaPotd()
             WallpaperSource.COMMONS -> commons()
             WallpaperSource.OPENVERSE -> openverse()
             WallpaperSource.ART_INSTITUTE -> artInstitute()
             WallpaperSource.MET_MUSEUM -> metMuseum()
+            WallpaperSource.CLEVELAND_ART -> clevelandArt()
+            WallpaperSource.LOC_PHOTOS -> locPhotos()
             else -> error("No supported direct image API")
         }.distinctBy { it.title }.let { images ->
-            // Bing is a dated archive; advance through it in order instead of repeating randomly.
-            if(source==WallpaperSource.BING) {
+            // Dated archives advance in order instead of repeating randomly.
+            if(source==WallpaperSource.BING || source==WallpaperSource.WIKIMEDIA_POTD) {
                 val start=images.indexOfFirst{it.title==excludedTitle}
                 (images.drop(start+1)+images.take((start+1).coerceAtLeast(0))).filter{it.title!=excludedTitle}
             } else images.filter { it.title != excludedTitle }.shuffled()
@@ -242,6 +246,57 @@ class OnlineWallpaperRepository(private val context: Context) {
                 "Earth · ${timestamp.take(16)}", "NASA DSCOVR EPIC", "NASA media usage guidelines", "https://epic.gsfc.nasa.gov/")
         }
     }
+    private fun picsum(): List<WallpaperCandidate> = picsumCandidates(
+        stockMetadata(WallpaperSource.PICSUM, 6 * 60 * 60_000L) {
+            val page = (1..6).random()
+            val arr = JSONArray(PublicHttp.bytes("https://picsum.photos/v2/list?page=$page&limit=60").toString(Charsets.UTF_8))
+            JSONObject().put("items", arr)
+        }
+    )
+    private fun clevelandArt(): List<WallpaperCandidate> = clevelandCandidates(
+        stockMetadata(WallpaperSource.CLEVELAND_ART, 12 * 60 * 60_000L) {
+            val query = listOf("landscape", "mountain", "ocean", "sunset", "forest").random()
+            PublicHttp.json("https://openaccess-api.clevelandart.org/api/artworks/?q=${PublicHttp.enc(query)}&cc0=1&has_image=1&limit=40")
+        }
+    )
+    private fun wikimediaPotd(): List<WallpaperCandidate> {
+        val data = stockMetadata(WallpaperSource.WIKIMEDIA_POTD, 6 * 60 * 60_000L) {
+            val today = LocalDate.now(ZoneId.of("UTC"))
+            val titles = mutableListOf<String>()
+            for (offset in 0L..6L) {
+                val day = today.minusDays(offset).toString()
+                val parsed = runCatching {
+                    PublicHttp.json("https://commons.wikimedia.org/w/api.php?action=parse&format=json&page=Template:Potd/$day&prop=images")
+                }.getOrNull() ?: continue
+                val img = parsed.optJSONObject("parse")?.optJSONArray("images")?.optString(0).orEmpty()
+                if (img.isNotBlank()) titles += "File:$img"
+            }
+            if (titles.isEmpty()) error("No Wikimedia POTD entries found")
+            val joined = titles.distinct().joinToString("|")
+            PublicHttp.json("https://commons.wikimedia.org/w/api.php?action=query&format=json&titles=${PublicHttp.enc(joined)}&prop=imageinfo&iiprop=url%7Csize%7Cmime%7Cextmetadata&iiurlwidth=1920")
+        }
+        return data.optJSONObject("query")?.optJSONObject("pages")?.let { pages ->
+            pages.keys().asSequence().mapNotNull { key ->
+                val page = pages.optJSONObject(key) ?: return@mapNotNull null
+                val info = page.optJSONArray("imageinfo").objects().firstOrNull() ?: return@mapNotNull null
+                val meta = info.optJSONObject("extmetadata") ?: return@mapNotNull null
+                fun field(name: String) = meta.optJSONObject(name)?.clean("value").orEmpty()
+                val license = field("LicenseShortName")
+                val url = info.clean("thumburl").ifBlank { info.clean("url") }
+                val credit = cleanHtml(field("Artist"))
+                if (!url.startsWith("https://upload.wikimedia.org/") || field("NonFree").equals("true", true) ||
+                    !openLicense(license) || info.optInt("width") < 1000 || info.optInt("width") < info.optInt("height") ||
+                    (license.startsWith("CC BY", true) && credit.isBlank())) return@mapNotNull null
+                WallpaperCandidate(url, page.clean("title").removePrefix("File:"), credit, license, info.clean("descriptionurl"))
+            }.toList()
+        }.orEmpty()
+    }
+    private fun locPhotos(): List<WallpaperCandidate> = locCandidates(
+        stockMetadata(WallpaperSource.LOC_PHOTOS, 12 * 60 * 60_000L) {
+            val query = listOf("landscape mountain", "national park", "ocean coast", "desert canyon", "forest river").random()
+            PublicHttp.json("https://www.loc.gov/photos/?q=${PublicHttp.enc(query)}&fo=json&fa=online-format:image%7Caccess-restricted:false&c=40")
+        }
+    )
 
 }
 
@@ -425,10 +480,14 @@ fun WallpaperSource.website():String = when(this){
     WallpaperSource.OPENVERSE -> "https://openverse.org/"
     WallpaperSource.ART_INSTITUTE -> "https://www.artic.edu/"
     WallpaperSource.MET_MUSEUM -> "https://www.metmuseum.org/"
+    WallpaperSource.PICSUM -> "https://picsum.photos/"
+    WallpaperSource.CLEVELAND_ART -> "https://www.clevelandart.org/"
+    WallpaperSource.WIKIMEDIA_POTD -> "https://commons.wikimedia.org/wiki/Commons:Picture_of_the_day"
+    WallpaperSource.LOC_PHOTOS -> "https://www.loc.gov/photos/"
     else -> ""
 }
 fun WallpaperSource.displayName():String=when(this){
-    WallpaperSource.BING->"Bing";WallpaperSource.GOOGLE_PHOTOS->"Google Photos";WallpaperSource.PIKWIZARD->"Pikwizard";WallpaperSource.PIXABAY->"Pixabay";WallpaperSource.PEXELS->"Pexels";WallpaperSource.LIFE_OF_PIX->"Life of Pix";WallpaperSource.NASA_EPIC->"NASA EPIC";WallpaperSource.NASA_IMAGES->"NASA Images";WallpaperSource.COMMONS->"Wikimedia Commons";WallpaperSource.OPENVERSE->"Openverse";WallpaperSource.ART_INSTITUTE->"Art Institute of Chicago";WallpaperSource.MET_MUSEUM->"The Met";else->name
+    WallpaperSource.BING->"Bing";WallpaperSource.GOOGLE_PHOTOS->"Google Photos";WallpaperSource.PIKWIZARD->"Pikwizard";WallpaperSource.PIXABAY->"Pixabay";WallpaperSource.PEXELS->"Pexels";WallpaperSource.LIFE_OF_PIX->"Life of Pix";WallpaperSource.NASA_EPIC->"NASA EPIC";WallpaperSource.NASA_IMAGES->"NASA Images";WallpaperSource.PICSUM->"Picsum Photos";WallpaperSource.WIKIMEDIA_POTD->"Wikimedia Picture of the Day";WallpaperSource.COMMONS->"Wikimedia Commons";WallpaperSource.OPENVERSE->"Openverse";WallpaperSource.ART_INSTITUTE->"Art Institute of Chicago";WallpaperSource.MET_MUSEUM->"The Met";WallpaperSource.CLEVELAND_ART->"Cleveland Museum of Art";WallpaperSource.LOC_PHOTOS->"Library of Congress";else->name
 }
 fun WallpaperSource.supportsAutomatic():Boolean=this in WallpaperSource.direct
 internal fun openLicense(name:String):Boolean = name.equals("CC0",true)||name.startsWith("Public domain",true)||name.matches(Regex("CC BY(?:-SA)?(?: [0-9.]+)?",RegexOption.IGNORE_CASE))
@@ -444,6 +503,69 @@ internal fun bingCandidates(json:JSONObject):List<WallpaperCandidate> =
         WallpaperCandidate("https://www.bing.com"+relative,
             row.clean("title").ifBlank{row.clean("enddate")}+" · "+row.clean("enddate"),
             credit,"Bing daily wallpaper · personal use","https://www.bing.com/")
+    }
+
+internal fun picsumCandidates(json: JSONObject): List<WallpaperCandidate> =
+    json.optJSONArray("items").objects().mapNotNull { row ->
+        val id = row.clean("id")
+        val width = row.optInt("width")
+        val height = row.optInt("height")
+        val author = row.clean("author")
+        val page = row.clean("url")
+        if (!id.matches(Regex("[0-9]+")) || width < 1200 || width <= height || author.isBlank()) return@mapNotNull null
+        WallpaperCandidate(
+            url = "https://picsum.photos/id/$id/1920/1080",
+            title = "Photo by $author · #$id",
+            creator = author,
+            license = "Unsplash License via Picsum Photos",
+            page = page.takeIf { it.startsWith("https://") } ?: "https://picsum.photos/"
+        )
+    }
+
+internal fun clevelandCandidates(json: JSONObject): List<WallpaperCandidate> =
+    json.optJSONArray("data").objects().mapNotNull { row ->
+        if (!row.clean("share_license_status").equals("CC0", true)) return@mapNotNull null
+        val images = row.optJSONObject("images") ?: return@mapNotNull null
+        val chosen = images.optJSONObject("print") ?: images.optJSONObject("web") ?: return@mapNotNull null
+        val url = chosen.clean("url")
+        val width = chosen.optString("width").toIntOrNull() ?: chosen.optInt("width")
+        val height = chosen.optString("height").toIntOrNull() ?: chosen.optInt("height")
+        if (!url.startsWith("https://openaccess-cdn.clevelandart.org/") || width < 800 || width < height) return@mapNotNull null
+        val id = row.clean("id")
+        val creator = row.optJSONArray("creators").objects().firstOrNull()?.clean("description").orEmpty()
+        val title = row.clean("title").take(120).ifBlank { "Artwork #$id" }
+        WallpaperCandidate(
+            url = url,
+            title = "$title · $id",
+            creator = creator.ifBlank { "Cleveland Museum of Art" },
+            license = "CC0 · Cleveland Museum of Art",
+            page = row.clean("url").takeIf { it.startsWith("https://") } ?: "https://www.clevelandart.org/art/$id"
+        )
+    }
+
+internal fun locCandidates(json: JSONObject): List<WallpaperCandidate> =
+    json.optJSONArray("results").objects().mapNotNull { row ->
+        val advisory = row.clean("rights_advisory")
+        val rightsList = row.optJSONArray("rights")?.let { arr -> (0 until arr.length()).joinToString(" ") { arr.optString(it) } }.orEmpty()
+        val combinedRights = "$advisory $rightsList"
+        if (!combinedRights.contains("no known restrictions", true)) return@mapNotNull null
+        val imageUrls = row.optJSONArray("image_url")?.let { arr ->
+            (0 until arr.length()).map { arr.optString(it).replaceFirst("http://", "https://") }
+        }.orEmpty()
+        val bestUrl = imageUrls.lastOrNull {
+            it.startsWith("https://tile.loc.gov/") && (it.endsWith(".jpg", true) || it.contains(".jpg?", true))
+        } ?: return@mapNotNull null
+        val title = row.clean("title").take(120).ifBlank { return@mapNotNull null }
+        val creator = row.optJSONArray("contributor")?.optString(0).orEmpty().ifBlank { "Library of Congress" }
+        val page = row.clean("url").replaceFirst("http://", "https://").takeIf { it.startsWith("https://www.loc.gov/") }
+            ?: "https://www.loc.gov/photos/"
+        WallpaperCandidate(
+            url = bestUrl,
+            title = "$title · LOC",
+            creator = creator,
+            license = "No known restrictions · Library of Congress",
+            page = page
+        )
     }
 
 

@@ -12,7 +12,7 @@ class Dashboard14Test {
         assertTrue(s.showWeatherCard)
         assertFalse(HomeWidget.WEATHER in s.visibleWidgets)
         assertEquals(6,s.gridColumns)
-        assertEquals(7,WallpaperSource.available.size)
+        assertEquals(11,WallpaperSource.available.size)
     }
     @Test fun prayerCountdownCrossesMidnightAndIgnoresSunrise(){
         val start=ZonedDateTime.parse("2026-12-20T18:00:00+03:00")

@@ -17,9 +17,9 @@ enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING, ONLIN
     companion object { val available = listOf(NONE, SHARED, ROTATING, ONLINE) }
 }
 
-@Serializable enum class WallpaperSource { COMMONS, OPENVERSE, NASA_EPIC, BING, GOOGLE_PHOTOS, PIKWIZARD, PIXABAY, PEXELS, LIFE_OF_PIX, NASA_IMAGES, ART_INSTITUTE, MET_MUSEUM;
+@Serializable enum class WallpaperSource { COMMONS, OPENVERSE, NASA_EPIC, BING, GOOGLE_PHOTOS, PIKWIZARD, PIXABAY, PEXELS, LIFE_OF_PIX, NASA_IMAGES, ART_INSTITUTE, MET_MUSEUM, PICSUM, CLEVELAND_ART, WIKIMEDIA_POTD, LOC_PHOTOS;
     companion object {
-        val direct = listOf(BING, NASA_EPIC, NASA_IMAGES, COMMONS, OPENVERSE, ART_INSTITUTE, MET_MUSEUM)
+        val direct = listOf(BING, NASA_EPIC, NASA_IMAGES, PICSUM, WIKIMEDIA_POTD, COMMONS, OPENVERSE, ART_INSTITUTE, MET_MUSEUM, CLEVELAND_ART, LOC_PHOTOS)
         val available = direct
     }
 }
@@ -178,6 +178,7 @@ data class MiraSettings(
     val wallpaperBlurDp: Float = 0f,
     val extractPaletteFromWallpaper: Boolean = false,
     val autoStartOverlayHintOnBoot: Boolean = true,
+    val launchHomeOnBoot: Boolean = false,
     val customArabicFontPath: String? = null,
     val customEnglishFontPath: String? = null,
     val remoteBindings: List<RemoteButtonBinding> = defaultRemoteBindings()

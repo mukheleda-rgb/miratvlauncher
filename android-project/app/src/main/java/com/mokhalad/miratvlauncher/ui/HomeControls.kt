@@ -261,7 +261,7 @@ fun WallpaperPopup(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vi
             Button(onClick = { viewModel.saveCurrentWallpaper() }, enabled = settings.savedOnlineWallpapers.none { it.fileName == asset.fileName }) { Text(l("حفظ في الخلفيات المحفوظة", "Save wallpaper")) }
             // Export only open-license images with source details shown to the user.
             if (asset.page.startsWith("https://")) Button(onClick = { openWeb(context, asset.page) }) { Text(l("صفحة الصورة والترخيص", "Image source & license")) }
-            if(asset.source in setOf(WallpaperSource.NASA_EPIC,WallpaperSource.COMMONS,WallpaperSource.OPENVERSE,WallpaperSource.ART_INSTITUTE,WallpaperSource.MET_MUSEUM,WallpaperSource.GOOGLE_PHOTOS,WallpaperSource.PIKWIZARD,WallpaperSource.LIFE_OF_PIX)) Button(onClick = { exportAsset = asset; runCatching { export.launch("MIRA-wallpaper.jpg") }.onFailure { message = l("لا يوجد منتقي ملفات", "No file picker") } }) { Text(l("تصدير الصورة", "Export image")) }
+            if(asset.source in setOf(WallpaperSource.NASA_EPIC,WallpaperSource.PICSUM,WallpaperSource.WIKIMEDIA_POTD,WallpaperSource.COMMONS,WallpaperSource.OPENVERSE,WallpaperSource.ART_INSTITUTE,WallpaperSource.MET_MUSEUM,WallpaperSource.CLEVELAND_ART,WallpaperSource.LOC_PHOTOS,WallpaperSource.GOOGLE_PHOTOS,WallpaperSource.PIKWIZARD,WallpaperSource.LIFE_OF_PIX)) Button(onClick = { exportAsset = asset; runCatching { export.launch("MIRA-wallpaper.jpg") }.onFailure { message = l("لا يوجد منتقي ملفات", "No file picker") } }) { Text(l("تصدير الصورة", "Export image")) }
         }
         Text(l("المحفوظات", "Saved wallpapers") + " (${settings.savedOnlineWallpapers.size})", color = palette.primary)
         settings.savedOnlineWallpapers.forEach { asset ->

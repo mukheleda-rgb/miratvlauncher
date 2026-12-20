@@ -1,9 +1,12 @@
 package com.mokhalad.miratvlauncher.system
 
+import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 
 class SystemActionsHelper(private val context: Context, private val afterActivityLaunch: () -> Unit = {}) {
@@ -135,6 +138,32 @@ class SystemActionsHelper(private val context: Context, private val afterActivit
             Intent(Settings.ACTION_SETTINGS)
         )
         return candidates.any { safeStart(it) }
+    }
+
+    fun getCurrentDefaultHomePackage(): String? {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val resolveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.resolveActivity(
+                intent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        }
+        return resolveInfo?.activityInfo?.packageName
+    }
+
+    fun isDefaultHomeApp(): Boolean = getCurrentDefaultHomePackage() == context.packageName
+
+    fun createDefaultHomeRoleIntent(): Intent? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val roleManager = context.getSystemService(Context.ROLE_SERVICE) as? RoleManager ?: return null
+        return if (roleManager.isRoleAvailable(RoleManager.ROLE_HOME) && !roleManager.isRoleHeld(RoleManager.ROLE_HOME)) {
+            roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME)
+        } else {
+            null
+        }
     }
 
     fun openDefaultHomeChooser(): Boolean {

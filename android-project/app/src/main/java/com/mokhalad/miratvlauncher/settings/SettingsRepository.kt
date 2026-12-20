@@ -42,20 +42,33 @@ class SettingsRepository(private val context: Context) {
             }
         }
 
+    private fun mirrorBootPreferences(settings: MiraSettings) {
+        context.getSharedPreferences("mira_runtime_state", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("launch_home_on_boot", settings.launchHomeOnBoot)
+            .putString("operation_mode", settings.operationMode.name)
+            .apply()
+    }
+
     suspend fun update(transform: (MiraSettings) -> MiraSettings) {
+        var saved: MiraSettings? = null
         context.miraDataStore.edit { prefs ->
             val current = prefs[settingsKey]?.let {
                 runCatching { json.decodeFromString<MiraSettings>(it).sanitized() }.getOrNull()
             } ?: MiraSettings()
             val updated = transform(current).sanitized()
+            saved = updated
             prefs[settingsKey] = json.encodeToString(updated)
         }
+        saved?.let(::mirrorBootPreferences)
     }
 
     suspend fun resetToDefaults() {
+        val defaults = MiraSettings()
         context.miraDataStore.edit { prefs ->
-            prefs[settingsKey] = json.encodeToString(MiraSettings())
+            prefs[settingsKey] = json.encodeToString(defaults)
         }
+        mirrorBootPreferences(defaults)
     }
 
     fun exportToJson(settings: MiraSettings): String = json.encodeToString(settings)
@@ -67,6 +80,7 @@ class SettingsRepository(private val context: Context) {
             context.miraDataStore.edit { prefs ->
                 prefs[settingsKey] = json.encodeToString(parsed)
             }
+            mirrorBootPreferences(parsed)
             parsed
         }
     }

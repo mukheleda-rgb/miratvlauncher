@@ -41,3 +41,13 @@ The code and CI workflow have been extended; APKs are retained as Actions artifa
 - OpenFootball CC0 current-season rosters and fixture fallback for nine supported competitions, backed by verified 2026/27 (Brazil 2026) roster snapshot only. TheSportsDB provides remaining data and artwork, with free limits and optional user sports key. Missing teams now selectable; coverage outside the nine competitions not guaranteed.
 - Favorites pinned above the vertical grid and retain their horizontal scrolling, independently of the search filter. Hide/show toggle retained.
 - Added tests for source/interval migration, snapshot roster counts/IDs, time conversion, independent pinned sections. CI public connectivity probes are informational and not a promise of provider uptime.
+
+## 1.6.1 — Expanded keyless wallpaper sources (11 direct sources)
+- Added four more free, account-free, keyless direct wallpaper providers: **Picsum Photos** (landscape 1920×1080), **Wikimedia Picture of the Day** (dated archive stepping in order), **Cleveland Museum of Art** (CC0 public domain landscape artworks), and **Library of Congress** (items explicitly labeled "No known restrictions").
+- Enforced HTTPS-only CDN allowlists, landscape filtering, author/license credit preservation, and export allowlist updates. Added unit tests and non-blocking CI connectivity probes in `ci/probe-feeds.py`.
+
+## 1.6.2 — Persistent default launcher & reboot recovery
+- Added direct `RoleManager.ROLE_HOME` request flow, live default launcher status check (`PackageManager.resolveActivity`), and `launchHomeOnBoot` toggle mirrored synchronously to `SharedPreferences` for `BootReceiver`.
+- Extended `BootReceiver` and `AndroidManifest.xml` to handle `QUICKBOOT_POWERON` and safely reopen MIRA after reboot/power-off when enabled by the user (skipped in `OVERLAY_ONLY` mode; never disables stock Google TV). Documented persistent non-root ADB role commands in `ADB_GUIDE.md`.
+
+

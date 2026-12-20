@@ -117,6 +117,28 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
     fun invokePicker(action: () -> Unit) {
         runCatching(action).onFailure { message = l("لا يوجد منتقي ملفات متوافق", "No compatible file picker is available") }
     }
+    var defaultHomePkg by remember { mutableStateOf(viewModel.systemActions.getCurrentDefaultHomePackage()) }
+    var isDefaultHome by remember { mutableStateOf(viewModel.systemActions.isDefaultHomeApp()) }
+    fun refreshDefaultHomeStatus() {
+        defaultHomePkg = viewModel.systemActions.getCurrentDefaultHomePackage()
+        isDefaultHome = viewModel.systemActions.isDefaultHomeApp()
+    }
+    val defaultHomeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        refreshDefaultHomeStatus()
+        message = if (isDefaultHome) {
+            l("تم تعيين MIRA TV كاللانشر الافتراضي بنجاح.", "MIRA TV is now set as the default launcher.")
+        } else {
+            l("لم يُعيَّن التطبيق كافتراضي؛ يمكنك استخدام شاشة النظام أو أوامر ADB.", "App is not set as default; use system home settings or ADB.")
+        }
+    }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) refreshDefaultHomeStatus()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var category by rememberSaveable { mutableIntStateOf(0) }
     val categories=listOf(
         l("التطبيقات والرئيسية","Apps & home") to Icons.Default.Dashboard,
@@ -276,16 +298,55 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
             }
         }
         item {
-            Heading(l("وضع التطبيق", "Operation mode"), palette)
+            Heading(l("وضع التطبيق واللانشر الافتراضي", "Operation mode & default launcher"), palette)
             Choices(OperationMode.entries, settings.operationMode, { when (it) {
                 OperationMode.FULL_LAUNCHER -> l("لانشر فقط", "Launcher")
                 OperationMode.OVERLAY_ONLY -> l("لوحة فقط", "Overlay only")
                 OperationMode.COMBINED -> l("مدمج", "Combined")
             } }) { mode -> update { it.copy(operationMode = mode) } }
+            Text(
+                text = if (isDefaultHome) {
+                    l("الحالة: MIRA TV هو اللانشر الافتراضي حالياً ✓", "Status: MIRA TV is currently the default launcher ✓")
+                } else {
+                    l(
+                        "الحالة: غير افتراضي (الافتراضي الحالي: ${defaultHomePkg ?: "غير محدد"})",
+                        "Status: Not default (current: ${defaultHomePkg ?: "unknown"})"
+                    )
+                },
+                color = if (isDefaultHome) palette.primary else palette.textSecondary,
+                fontSize = 13.sp
+            )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    Button(onClick = {
+                        val roleIntent = viewModel.systemActions.createDefaultHomeRoleIntent()
+                        if (roleIntent != null) {
+                            runCatching { defaultHomeLauncher.launch(roleIntent) }
+                                .onFailure { viewModel.systemActions.openDefaultHomeChooser() }
+                        } else if (!isDefaultHome) {
+                            if (!viewModel.systemActions.openDefaultHomeChooser()) {
+                                message = l("لا يدعم النظام شاشة اختيار اللانشر مباشرة؛ استخدم أوامر ADB في الدليل.", "System home picker unavailable; see ADB_GUIDE.md.")
+                            }
+                        } else {
+                            message = l("MIRA TV مُعيَّن بالفعل كاللانشر الافتراضي.", "MIRA TV is already set as default home.")
+                        }
+                    }) { Text(l("تعيين كاللانشر الافتراضي", "Set as default launcher")) }
+                }
                 item { Button(onClick = { viewModel.systemActions.openDefaultHomeChooser() }) { Text(l("اختيار الشاشة الرئيسية", "Choose default home")) } }
                 item { Button(onClick = { viewModel.systemActions.openGoogleTvHomeSafe() }) { Text(l("العودة إلى Google TV", "Return to Google TV")) } }
             }
+            Toggle(
+                l("إعادة فتح MIRA تلقائياً بعد إيقاف التشغيل وإعادته", "Auto-open MIRA after shutdown/reboot"),
+                settings.launchHomeOnBoot
+            ) { update { it.copy(launchHomeOnBoot = !it.launchHomeOnBoot) } }
+            Text(
+                text = l(
+                    "ملاحظة: يعتمد بقاء اللانشر الافتراضي بعد إعادة التشغيل على سياسة Android 14 / Xiaomi. عند تفعيل الخيار أعلاه (ومنح إذن الظهور فوق التطبيقات أو Accessibility)، يحاول التطبيق إعادة الفتح تلقائياً إذا أعاد التلفاز لانشر النظام. للتثبيت الدائم عبر ADB دون تعطيل Google TV:\ncmd role add-role-holder android.app.role.HOME ${context.packageName}",
+                    "Note: Keeping a third-party default launcher across reboots depends on Android 14 / Xiaomi policy. With the toggle enabled (and Overlay or Accessibility permission granted), MIRA attempts to reopen automatically if firmware resets HOME. Permanent non-root ADB command:\ncmd role add-role-holder android.app.role.HOME ${context.packageName}"
+                ),
+                color = palette.textSecondary,
+                fontSize = 11.sp
+            )
         }
                         }
                         5 -> {

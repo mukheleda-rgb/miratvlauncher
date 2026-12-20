@@ -10,7 +10,7 @@ import java.time.ZoneId
 
 class Dashboard16Test {
     @Test fun newProvidersDoNotNeedAccountsAndOldSettingsMigrate() {
-        assertEquals(7,WallpaperSource.direct.size)
+        assertEquals(11,WallpaperSource.direct.size)
         assertTrue(WallpaperSource.direct.all{it.supportsAutomatic()})
         assertFalse(WallpaperSource.PEXELS.supportsAutomatic())
         assertFalse(WallpaperSource.PIXABAY.supportsAutomatic())
@@ -52,5 +52,21 @@ class Dashboard16Test {
     @Test fun favoritesNeverBelongToScrollingSections() {
         val s=MiraSettings(homeSectionOrder=listOf("recent","apps","favorites","folders","inputs"),hiddenHomeSections=setOf("folders"))
         assertEquals(listOf("recent","apps"),scrollingHomeSections(s))
+    }
+    @Test fun additionalKeylessSourceParsersEnforceLandscapeAndOpenLicenses() {
+        val picsumJson = org.json.JSONObject("""{"items":[{"id":"10","author":"Paul Jarvis","width":2500,"height":1667,"url":"https://unsplash.com/photos/6J--NXulQCs"},{"id":"11","author":"Portrait","width":800,"height":1200,"url":"https://unsplash.com/photos/bad"}]}""")
+        val picsum = picsumCandidates(picsumJson)
+        assertEquals(1, picsum.size)
+        assertEquals("https://picsum.photos/id/10/1920/1080", picsum.first().url)
+
+        val clevelandJson = org.json.JSONObject("""{"data":[{"id":1,"title":"Mountain View","share_license_status":"CC0","creators":[{"description":"Artist"}],"images":{"print":{"url":"https://openaccess-cdn.clevelandart.org/1/1_print.jpg","width":"2400","height":"1600"}}},{"id":2,"title":"Restricted","share_license_status":"Copyright","images":{"print":{"url":"https://openaccess-cdn.clevelandart.org/2/2_print.jpg","width":"2400","height":"1600"}}}]}""")
+        val cleveland = clevelandCandidates(clevelandJson)
+        assertEquals(1, cleveland.size)
+        assertTrue(cleveland.first().title.startsWith("Mountain View"))
+
+        val locJson = org.json.JSONObject("""{"results":[{"title":"Grand Canyon","rights_advisory":"No known restrictions on publication.","contributor":["Ansel"],"url":"https://www.loc.gov/item/1/","image_url":["https://tile.loc.gov/storage-services/1.jpg"]},{"title":"Restricted Photo","rights_advisory":"Publication may be restricted.","url":"https://www.loc.gov/item/2/","image_url":["https://tile.loc.gov/storage-services/2.jpg"]}]}""")
+        val loc = locCandidates(locJson)
+        assertEquals(1, loc.size)
+        assertTrue(loc.first().title.startsWith("Grand Canyon"))
     }
 }
