@@ -74,7 +74,9 @@ fun ReorderAppsDialog(apps: List<InstalledTvApp>, selectedId: String, settings:M
     var confirmDown by remember{mutableStateOf(false)}
     Dialog(onDismissRequest=onCancel, properties=DialogProperties(usePlatformDefaultWidth=false)){
         BoxWithConstraints(Modifier.fillMaxSize().background(palette.background.copy(alpha=.97f)).padding(22.dp)){
-            val cols=homeColumns(settings.layoutStyle,settings.gridColumns,maxWidth.value)
+            val homeWidth = if(settings.widgetsEnabled && settings.visibleWidgets.isNotEmpty())
+                (maxWidth.value - 16f) * (1f - settings.widgetWidthPercent/100f) else maxWidth.value
+            val cols=homeColumns(settings.layoutStyle,settings.gridColumns,homeWidth)
             fun move(key:Int) {
                 val from=order.indexOf(selectedId)
                 order=moveItem(order,from,reorderTarget(from,order.size,cols,key,rtl))

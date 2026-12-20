@@ -69,6 +69,9 @@ jobs:
           name: MIRA-TV-Launcher-Compat
           path: MIRA-TV-Launcher-Compat.apk
           if-no-files-found: error
+      - name: Probe external content sources (informational)
+        continue-on-error: true
+        run: python3 ci/probe-feeds.py
       - name: Enable KVM for Android emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

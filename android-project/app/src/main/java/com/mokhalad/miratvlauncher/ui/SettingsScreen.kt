@@ -155,7 +155,10 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                 WallpaperMode.PANORAMIC -> l("بانورامية", "Panoramic")
                 WallpaperMode.ROTATING -> l("متغيرة", "Rotating")
                 WallpaperMode.ONLINE -> l("من الإنترنت","Online")
-            } }) { mode -> update { it.copy(wallpaperMode = mode) } }
+            } }) { mode ->
+                if (mode == WallpaperMode.ONLINE && settings.onlineWallpaper == null) viewModel.refreshOnlineWallpaper()
+                else update { it.copy(wallpaperMode = mode) }
+            }
             Button(onClick=onWallpaper){Text(l("مصادر الخلفيات المتجددة والمحفوظه","Online & saved wallpapers"))}
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { Button(onClick = { wallpaperDestination = null; invokePicker { imagePicker.launch(arrayOf("image/*")) } }) { Text(l("اختيار صورة", "Choose image")) } }

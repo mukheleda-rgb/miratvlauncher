@@ -124,7 +124,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepository.update { s ->
                 s.copy(customInputs = s.customInputs.filterNot { it.inputId == id } +
-                    com.mokhalad.miratvlauncher.settings.CustomInputMeta(id, label.trim().take(40).ifBlank { null }, hidden = hidden))
+                    com.mokhalad.miratvlauncher.settings.CustomInputMeta(id, label.trim().take(40).ifBlank { null }, iconName = s.customInputs.firstOrNull { it.inputId == id }?.iconName ?: _inputs.value.firstOrNull { it.id == id }?.iconName ?: "hdmi", hidden = hidden))
             }
             _inputs.value = withContext(Dispatchers.IO) { tvInputRepository.loadInputs(settingsRepository.settingsFlow.first().customInputs) }
         }
@@ -171,7 +171,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectSavedWallpaper(asset: OnlineWallpaper) {
-        if (onlineWallpapers.file(asset) != null) updateSettings { it.copy(wallpaperMode = WallpaperMode.ONLINE, onlineWallpaper = asset, onlineWallpaperSource = asset.source) }
+        if (onlineWallpapers.file(asset) != null) updateSettings { it.copy(wallpaperMode = WallpaperMode.ONLINE, onlineWallpaper = asset.copy(capturedAt = System.currentTimeMillis()), onlineWallpaperSource = asset.source) }
     }
     fun forgetSavedWallpaper(asset: OnlineWallpaper) {
         updateSettings { it.copy(savedOnlineWallpapers = it.savedOnlineWallpapers.filterNot { a -> a.fileName == asset.fileName }) }

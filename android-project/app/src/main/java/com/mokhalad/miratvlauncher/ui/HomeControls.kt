@@ -173,8 +173,9 @@ fun WallpaperPopup(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vi
     val scope = rememberCoroutineScope()
     val loading by viewModel.wallpaperLoading.collectAsStateWithLifecycle()
     var message by remember { mutableStateOf("") }
+    var exportAsset by remember { mutableStateOf<OnlineWallpaper?>(null) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) { uri ->
-        val file = viewModel.onlineWallpapers.file(settings.onlineWallpaper)
+        val file = viewModel.onlineWallpapers.file(exportAsset)
         if (uri != null && file != null) scope.launch {
             val ok = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: error("No output") }.isSuccess }
             message = if (ok) (if (ar) "تم تصدير الصورة؛ احتفظ بنسبة المصدر والترخيص." else "Image exported; retain source credit and license.") else (if (ar) "تعذر حفظ الصورة" else "Export failed")
@@ -184,7 +185,7 @@ fun WallpaperPopup(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vi
     FloatingMenu(l("الخلفيات المتجددة", "Online wallpapers"), palette, ar, onDismiss) {
         Text(l("المصدر", "Source"), color = palette.primary)
         WallpaperSource.entries.forEach { source ->
-            Button(onClick = { viewModel.updateSettings { it.copy(onlineWallpaperSource = source, wallpaperMode = WallpaperMode.ONLINE) }; viewModel.refreshOnlineWallpaper(source) },
+            Button(onClick = { viewModel.updateSettings { it.copy(onlineWallpaperSource = source) }; viewModel.refreshOnlineWallpaper(source) },
                 enabled = !loading, modifier = Modifier.fillMaxWidth()) {
                 Text((if(settings.onlineWallpaperSource == source) "✓  " else "") + when(source) { WallpaperSource.COMMONS -> "Wikimedia Commons"; WallpaperSource.OPENVERSE -> "Openverse" })
             }
@@ -206,7 +207,7 @@ fun WallpaperPopup(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vi
             Button(onClick = { viewModel.saveCurrentWallpaper() }, enabled = settings.savedOnlineWallpapers.none { it.fileName == asset.fileName }) { Text(l("حفظ في الخلفيات المحفوظة", "Save wallpaper")) }
             // Export only open-license images with source details shown to the user.
             if (asset.page.startsWith("https://")) Button(onClick = { openWeb(context, asset.page) }) { Text(l("صفحة الصورة والترخيص", "Image source & license")) }
-            Button(onClick = { runCatching { export.launch("MIRA-wallpaper.jpg") }.onFailure { message = l("لا يوجد منتقي ملفات", "No file picker") } }) { Text(l("تصدير الصورة", "Export image")) }
+            Button(onClick = { exportAsset = asset; runCatching { export.launch("MIRA-wallpaper.jpg") }.onFailure { message = l("لا يوجد منتقي ملفات", "No file picker") } }) { Text(l("تصدير الصورة", "Export image")) }
         }
         Text(l("المحفوظات", "Saved wallpapers") + " (${settings.savedOnlineWallpapers.size})", color = palette.primary)
         settings.savedOnlineWallpapers.forEach { asset ->

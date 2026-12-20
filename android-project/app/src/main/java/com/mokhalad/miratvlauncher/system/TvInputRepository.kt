@@ -26,9 +26,9 @@ class TvInputRepository(
         val manager = context.getSystemService(Context.TV_INPUT_SERVICE) as? TvInputManager ?: return emptyList()
 
         return runCatching {
-            manager.tvInputList.map { info ->
+            manager.tvInputList.mapNotNull { info -> runCatching {
                 val meta = metaMap[info.id]
-                val state = manager.getInputState(info.id)
+                val state = runCatching { manager.getInputState(info.id) }.getOrDefault(TvInputManager.INPUT_STATE_DISCONNECTED)
                 val (stateLabel, connected) = when (state) {
                     TvInputManager.INPUT_STATE_CONNECTED -> "Connected" to true
                     TvInputManager.INPUT_STATE_CONNECTED_STANDBY -> "Standby" to true
@@ -50,7 +50,7 @@ class TvInputRepository(
                     isHidden = meta?.hidden == true,
                     iconName = meta?.iconName ?: defaultIcon
                 )
-            }.sortedBy { it.label.lowercase() }
+            }.getOrNull() }.sortedBy { it.label.lowercase() }
         }.getOrDefault(emptyList())
     }
 
