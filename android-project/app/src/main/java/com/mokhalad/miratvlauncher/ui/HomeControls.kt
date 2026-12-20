@@ -211,7 +211,7 @@ fun ExpandableSearchField(value:String,onChange:(String)->Unit,label:String,pale
     val keyboard=LocalSoftwareKeyboardController.current
     fun close(){expanded=false;onChange("");keyboard?.hide()}
     BackHandler(enabled=expanded){close()}
-    Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp,Alignment.End)){
         if(expanded){
             OutlinedTextField(value=value,onValueChange=onChange,singleLine=true,placeholder={Text(label)},
                 modifier=Modifier.weight(1f).focusRequester(focus))
