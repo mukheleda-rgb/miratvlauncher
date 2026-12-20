@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.text.Html
 import android.util.Xml
 import com.mokhalad.miratvlauncher.settings.*
@@ -81,13 +82,25 @@ class OnlineWallpaperRepository(private val context: Context) {
         if (!name.matches(Regex("wall_[0-9a-f-]+\\.jpg"))) return null
         return File(folder, name).takeIf { it.isFile && it.length() > 0 }
     }
+    private fun displayName(uri: Uri, source: WallpaperSource): String {
+        val raw = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull().orEmpty().trim()
+        val cleaned = raw.substringBeforeLast('.').replace(Regex("\\s+"), " ").trim().take(80)
+        return cleaned.ifBlank {
+            if (source == WallpaperSource.GOOGLE_PHOTOS) "Google Photos" else "Imported photo"
+        }
+    }
     suspend fun importImage(uri: Uri, source: WallpaperSource): OnlineWallpaper = withContext(Dispatchers.IO) {
         val raw = context.contentResolver.openInputStream(uri)?.use { input ->
             val out=ByteArrayOutputStream(); val buffer=ByteArray(8192)
             while(true) { val n=input.read(buffer); if(n<0)break; require(out.size()+n<=24*1024*1024); out.write(buffer,0,n) }
             out.toByteArray()
         } ?: error("Image not available")
-        storeImage(raw, WallpaperCandidate("", "Imported photo", "", "User-selected image", source.website()), source)
+        val licenseLabel = if (source == WallpaperSource.GOOGLE_PHOTOS) "Google Photos · user library" else "User-selected image"
+        storeImage(raw, WallpaperCandidate("", displayName(uri, source), "", licenseLabel, source.website()), source)
     }
     private fun storeImage(raw: ByteArray, candidate: WallpaperCandidate, source: WallpaperSource): OnlineWallpaper {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

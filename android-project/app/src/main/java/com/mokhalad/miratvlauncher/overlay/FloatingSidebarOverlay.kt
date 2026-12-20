@@ -31,6 +31,7 @@ import com.mokhalad.miratvlauncher.system.TvInputSource
 import com.mokhalad.miratvlauncher.theme.MiraPalette
 import com.mokhalad.miratvlauncher.theme.MiraThemeEngine
 import kotlinx.coroutines.delay
+import com.mokhalad.miratvlauncher.ui.MiraFontTheme
 import com.mokhalad.miratvlauncher.ui.NumberControl
 
 @Composable
@@ -69,6 +70,7 @@ fun FloatingSidebarOverlay(
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val corner = settings.overlayCornerRadiusDp.coerceIn(0f, 36f).dp
     val bg = palette.surface.copy(alpha = settings.overlayAlpha.coerceIn(0.4f, 1f))
+    MiraFontTheme(settings, paletteOverride = palette) {
     CompositionLocalProvider(LocalButtonOpacity provides settings.buttonOpacity) {
     Column(
         Modifier.fillMaxSize().padding(8.dp).clip(RoundedCornerShape(corner)).background(bg).padding(12.dp),
@@ -95,7 +97,7 @@ fun FloatingSidebarOverlay(
                 Surface(onClick = { onSelectTab(tab) },
                     colors = ClickableSurfaceDefaults.colors(containerColor = if (selected) palette.primary else palette.surfaceElevated, focusedContainerColor = palette.primary),
                     shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp))) {
-                    Text(name, color = if (selected) Color(0xFF06101C) else palette.textPrimary, modifier = Modifier.padding(10.dp))
+                    Text(name, color = if (selected) palette.onPrimary else palette.textPrimary, modifier = Modifier.padding(10.dp))
                 }
             }
         }
@@ -160,6 +162,7 @@ fun FloatingSidebarOverlay(
                 }
             }
         }
+    }
     }
     }
 }

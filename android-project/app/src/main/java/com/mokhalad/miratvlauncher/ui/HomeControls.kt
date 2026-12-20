@@ -10,6 +10,7 @@ import android.view.KeyEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -213,8 +214,22 @@ fun ExpandableSearchField(value:String,onChange:(String)->Unit,label:String,pale
     BackHandler(enabled=expanded){close()}
     Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp,Alignment.End)){
         if(expanded){
-            OutlinedTextField(value=value,onValueChange=onChange,singleLine=true,placeholder={Text(label)},
-                modifier=Modifier.weight(1f).focusRequester(focus))
+            OutlinedTextField(
+                value=value,
+                onValueChange=onChange,
+                singleLine=true,
+                placeholder={Text(label, color=palette.textSecondary)},
+                colors=androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedTextColor=palette.textPrimary,
+                    unfocusedTextColor=palette.textPrimary,
+                    cursorColor=palette.primary,
+                    focusedBorderColor=palette.primary,
+                    unfocusedBorderColor=palette.textSecondary.copy(alpha=0.6f),
+                    focusedPlaceholderColor=palette.textSecondary,
+                    unfocusedPlaceholderColor=palette.textSecondary
+                ),
+                modifier=Modifier.weight(1f).focusRequester(focus)
+            )
             LaunchedEffect(Unit){delay(100);runCatching{focus.requestFocus()}}
             TvIconAction(Icons.Default.Close,if(ar)"إغلاق البحث" else "Close search",palette,{close()})
         }else TvIconAction(Icons.Default.Search,label,palette,{expanded=true})
@@ -236,10 +251,60 @@ fun WallpaperPopup(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vi
             message = if (ok) (if (ar) "تم تصدير الصورة؛ احتفظ بنسبة المصدر والترخيص." else "Image exported; retain source credit and license.") else (if (ar) "تعذر حفظ الصورة" else "Export failed")
         }
     }
+    val googlePhotoSingle = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) viewModel.importProviderImage(uri, WallpaperSource.GOOGLE_PHOTOS)
+    }
+    val googlePhotoMulti = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
+        if (uris.isNotEmpty()) viewModel.importProviderImages(uris, WallpaperSource.GOOGLE_PHOTOS)
+    }
+    val googleDocSingle = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importProviderImage(uri, WallpaperSource.GOOGLE_PHOTOS)
+    }
+    val googleDocMulti = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) viewModel.importProviderImages(uris, WallpaperSource.GOOGLE_PHOTOS)
+    }
     fun l(a: String, e: String) = if (ar) a else e
+    fun pickGoogleSingle() {
+        val ok = runCatching { googlePhotoSingle.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }.isSuccess
+        if (!ok) runCatching { googleDocSingle.launch(arrayOf("image/*")) }.onFailure { message = l("لا يوجد منتقي صور متوافق على الجهاز", "No compatible photo picker is available") }
+    }
+    fun pickGoogleMulti() {
+        val ok = runCatching { googlePhotoMulti.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }.isSuccess
+        if (!ok) runCatching { googleDocMulti.launch(arrayOf("image/*")) }.onFailure { message = l("لا يوجد منتقي صور متوافق على الجهاز", "No compatible photo picker is available") }
+    }
     FloatingMenu(l("الخلفيات المتجددة", "Online wallpapers"), palette, ar, onDismiss) {
         val status by viewModel.statusMessage.collectAsStateWithLifecycle()
         if(status!=null)Text(status.orEmpty(),color=palette.textSecondary,fontSize=12.sp)
+        Text(l("صور غوغل (حسابك الشخصي)", "Google Photos (your library)"), color = palette.primary)
+        Button(onClick = { pickGoogleSingle() }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.PhotoLibrary, null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(l("اختيار صورة من صور غوغل", "Pick a photo from Google Photos"))
+        }
+        Button(onClick = { pickGoogleMulti() }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Collections, null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(l("اختيار عدة صور للتبديل (حتى 20)", "Pick multiple photos to cycle (up to 20)"))
+        }
+        Button(onClick = { if (!openGooglePhotos(context)) message = l("تعذر فتح صور غوغل على هذا الجهاز", "Could not open Google Photos on this device") }, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.OpenInNew, null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(l("فتح تطبيق / موقع صور غوغل", "Open Google Photos app / web"))
+        }
+        val savedGoogleCount = settings.savedOnlineWallpapers.count { it.source == WallpaperSource.GOOGLE_PHOTOS }
+        if (savedGoogleCount > 1) {
+            Button(onClick = { viewModel.nextWallpaper() }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+                Text(l("الصورة التالية من صور غوغل ($savedGoogleCount محفوظة)", "Next saved Google Photo ($savedGoogleCount saved)"))
+            }
+        }
+        Text(
+            l(
+                "تُنسخ الصور المختارة محلياً داخل التطبيق لتبقى ثابتة بعد إعادة التشغيل. يعمل اختيار صور غوغل عبر منتقي النظام (أو ملفات الجهاز كبديل عند عدم توفره على نظام التلفاز).",
+                "Selected photos are copied inside the app so they persist after reboots. Uses the system Photo Picker (with file picker fallback if unavailable on your TV ROM)."
+            ),
+            fontSize = 11.sp,
+            color = palette.textSecondary
+        )
         Text(l("مصادر مباشرة","Direct sources"),color=palette.primary)
         WallpaperSource.direct.forEach { source ->
             Button(onClick = { chosen=source;viewModel.refreshOnlineWallpaper(source) },
@@ -247,7 +312,7 @@ fun WallpaperPopup(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vi
                 Text((if(chosen == source) "✓  " else "") + source.displayName())
             }
         }
-        Button(onClick={viewModel.refreshOnlineWallpaper(chosen)},enabled=!loading){Text(if(loading)l("جاري جلب الصورة…","Fetching…")else l("خلفية جديدة الآن","Next wallpaper now"))}
+        Button(onClick={if(chosen.supportsAutomatic())viewModel.refreshOnlineWallpaper(chosen)else viewModel.nextWallpaper()},enabled=!loading){Text(if(loading)l("جاري جلب الصورة…","Fetching…")else l("خلفية جديدة الآن","Next wallpaper now"))}
         Text(l("تغيير تلقائي من الإنترنت أثناء ظهور اللانشر؛ صفر = يدوي","Online auto refresh while launcher is visible; zero = manual"),color=palette.primary)
         val periods=listOf(0,1,5,10,15,30,60,120,360,720,1440)
         Choices(periods,settings.onlineWallpaperIntervalMinutes,{n->if(n==0)l("يدوي","Manual")else if(n<60)l("$n د","$n min")else l("${n/60} س","${n/60} h")}){n->viewModel.updateSettings{it.copy(onlineWallpaperIntervalMinutes=n)}}
@@ -280,3 +345,12 @@ fun openWeb(context: Context, url: String): Boolean = runCatching {
     context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     true
 }.getOrDefault(false)
+
+fun openGooglePhotos(context: Context): Boolean {
+    val launch = runCatching {
+        context.packageManager.getLaunchIntentForPackage("com.google.android.apps.photos")
+            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }.getOrNull()
+    if (launch != null && runCatching { context.startActivity(launch) }.isSuccess) return true
+    return openWeb(context, "https://photos.google.com/")
+}

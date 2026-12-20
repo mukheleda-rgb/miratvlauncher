@@ -40,7 +40,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-fun MiraFontTheme(settings: MiraSettings, content: @Composable () -> Unit) {
+fun MiraFontTheme(
+    settings: MiraSettings,
+    paletteOverride: MiraPalette? = null,
+    content: @Composable () -> Unit
+) {
     val context = LocalContext.current
     val path = if (settings.languageCode.startsWith("ar")) settings.customArabicFontPath else settings.customEnglishFontPath
     val family = remember(path, settings.bundledFont) {
@@ -91,14 +95,94 @@ fun MiraFontTheme(settings: MiraSettings, content: @Composable () -> Unit) {
         labelMedium = type.labelMedium.copy(fontFamily = family),
         labelSmall = type.labelSmall.copy(fontFamily = family)
     )
-    val p = com.mokhalad.miratvlauncher.theme.MiraThemeEngine.resolve(settings.themeId, settings.appearanceMode, isSystemInDarkTheme())
-    val cs = if (settings.appearanceMode == com.mokhalad.miratvlauncher.theme.AppearanceMode.LIGHT ||
-        (settings.appearanceMode == com.mokhalad.miratvlauncher.theme.AppearanceMode.SYSTEM && !isSystemInDarkTheme())) {
-        lightColorScheme(primary = p.primary, surface = p.surface, background = p.background, onSurface = p.textPrimary, onBackground = p.textPrimary)
+    val m3Type = androidx.compose.material3.MaterialTheme.typography
+    val m3Typography = if (family == null) m3Type else m3Type.copy(
+        displayLarge = m3Type.displayLarge.copy(fontFamily = family),
+        displayMedium = m3Type.displayMedium.copy(fontFamily = family),
+        displaySmall = m3Type.displaySmall.copy(fontFamily = family),
+        headlineLarge = m3Type.headlineLarge.copy(fontFamily = family),
+        headlineMedium = m3Type.headlineMedium.copy(fontFamily = family),
+        headlineSmall = m3Type.headlineSmall.copy(fontFamily = family),
+        titleLarge = m3Type.titleLarge.copy(fontFamily = family),
+        titleMedium = m3Type.titleMedium.copy(fontFamily = family),
+        titleSmall = m3Type.titleSmall.copy(fontFamily = family),
+        bodyLarge = m3Type.bodyLarge.copy(fontFamily = family),
+        bodyMedium = m3Type.bodyMedium.copy(fontFamily = family),
+        bodySmall = m3Type.bodySmall.copy(fontFamily = family),
+        labelLarge = m3Type.labelLarge.copy(fontFamily = family),
+        labelMedium = m3Type.labelMedium.copy(fontFamily = family),
+        labelSmall = m3Type.labelSmall.copy(fontFamily = family)
+    )
+    val sysDark = isSystemInDarkTheme()
+    val p = paletteOverride ?: com.mokhalad.miratvlauncher.theme.MiraThemeEngine.resolve(settings.themeId, settings.appearanceMode, sysDark)
+    val tvColors = if (!p.isDark) {
+        lightColorScheme(
+            primary = p.primary,
+            onPrimary = p.onPrimary,
+            secondary = p.secondary,
+            onSecondary = p.onSecondary,
+            background = p.background,
+            onBackground = p.textPrimary,
+            surface = p.surface,
+            onSurface = p.textPrimary,
+            surfaceVariant = p.surfaceElevated,
+            onSurfaceVariant = p.onSurfaceVariant
+        )
     } else {
-        darkColorScheme(primary = p.primary, surface = p.surface, background = p.background, onSurface = p.textPrimary, onBackground = p.textPrimary)
+        darkColorScheme(
+            primary = p.primary,
+            onPrimary = p.onPrimary,
+            secondary = p.secondary,
+            onSecondary = p.onSecondary,
+            background = p.background,
+            onBackground = p.textPrimary,
+            surface = p.surface,
+            onSurface = p.textPrimary,
+            surfaceVariant = p.surfaceElevated,
+            onSurfaceVariant = p.onSurfaceVariant
+        )
     }
-    MaterialTheme(colorScheme = cs, typography = typography, content = content)
+    val m3Colors = if (!p.isDark) {
+        androidx.compose.material3.lightColorScheme(
+            primary = p.primary,
+            onPrimary = p.onPrimary,
+            secondary = p.secondary,
+            onSecondary = p.onSecondary,
+            background = p.background,
+            onBackground = p.textPrimary,
+            surface = p.surface,
+            onSurface = p.textPrimary,
+            surfaceVariant = p.surfaceElevated,
+            onSurfaceVariant = p.textSecondary,
+            outline = p.textSecondary.copy(alpha = 0.65f),
+            outlineVariant = p.textSecondary.copy(alpha = 0.3f)
+        )
+    } else {
+        androidx.compose.material3.darkColorScheme(
+            primary = p.primary,
+            onPrimary = p.onPrimary,
+            secondary = p.secondary,
+            onSecondary = p.onSecondary,
+            background = p.background,
+            onBackground = p.textPrimary,
+            surface = p.surface,
+            onSurface = p.textPrimary,
+            surfaceVariant = p.surfaceElevated,
+            onSurfaceVariant = p.textSecondary,
+            outline = p.textSecondary.copy(alpha = 0.65f),
+            outlineVariant = p.textSecondary.copy(alpha = 0.35f)
+        )
+    }
+    androidx.compose.material3.MaterialTheme(colorScheme = m3Colors, typography = m3Typography) {
+        MaterialTheme(colorScheme = tvColors, typography = typography) {
+            CompositionLocalProvider(
+                androidx.compose.material3.LocalContentColor provides p.textPrimary,
+                androidx.tv.material3.LocalContentColor provides p.textPrimary
+            ) {
+                content()
+            }
+        }
+    }
 }
 
 @Composable

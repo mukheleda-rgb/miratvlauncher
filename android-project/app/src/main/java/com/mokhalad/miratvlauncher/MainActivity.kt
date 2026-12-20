@@ -7,6 +7,7 @@ import com.mokhalad.miratvlauncher.remote.RemoteKeyDiagnosticsBus
 import com.mokhalad.miratvlauncher.remote.RemoteKeyMapper
 import com.mokhalad.miratvlauncher.overlay.MiraAccessibilityService
 import kotlinx.coroutines.flow.MutableStateFlow
+import android.view.MotionEvent
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
@@ -25,15 +26,18 @@ class MainActivity : AppCompatActivity() {
 
     private val viewModel: MainViewModel by viewModels()
     private val destination = MutableStateFlow(MiraNavDestination.HOME to 0)
+    private val lastInteraction = MutableStateFlow(0L)
     private val diagnosticsMapper = RemoteKeyMapper()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         destination.value = destinationFromIntent(intent) to (destination.value.second + 1)
+        lastInteraction.value = System.currentTimeMillis()
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val navRequest by destination.collectAsStateWithLifecycle()
+            val interactionAt by lastInteraction.collectAsStateWithLifecycle()
 
             LaunchedEffect(settings.languageCode) {
                 val targetLocales = LocaleListCompat.forLanguageTags(settings.languageCode)
@@ -52,7 +56,9 @@ class MainActivity : AppCompatActivity() {
                 MiraLauncherRoot(
                     viewModel = viewModel,
                     initialDestination = navRequest.first,
-                    navigationVersion = navRequest.second
+                    navigationVersion = navRequest.second,
+                    lastInteractionMs = interactionAt,
+                    onUserActivity = { lastInteraction.value = System.currentTimeMillis() }
                 )
             }
         }
@@ -60,20 +66,28 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        lastInteraction.value = System.currentTimeMillis()
         viewModel.refreshCapabilitiesOnly()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        lastInteraction.value = System.currentTimeMillis()
         destination.value = destinationFromIntent(intent) to (destination.value.second + 1)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        lastInteraction.value = System.currentTimeMillis()
         if (RemoteKeyDiagnosticsBus.testerActive.value && !MiraAccessibilityService.serviceRunning.value) {
             RemoteKeyDiagnosticsBus.emit(diagnosticsMapper.toDiagnosticLog(event, false, viewModel.settings.value))
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
+        lastInteraction.value = System.currentTimeMillis()
+        return super.dispatchTouchEvent(ev)
     }
 
     private fun destinationFromIntent(intent: Intent?): MiraNavDestination {

@@ -146,13 +146,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** A short press fetches a fresh online image, never a file picker. */
+    /** A short press fetches a fresh online image or cycles saved/manual photos, never a file picker. */
     fun nextWallpaper() {
         if(wallpaperJob?.isActive == true) return
         val current=settings.value
         if(current.wallpaperMode==WallpaperMode.ROTATING && current.rotatingWallpapers.isNotEmpty()){
             updateSettings{it.copy(wallpaperRotationIndex=nextRotationIndex(it.wallpaperRotationIndex,it.rotatingWallpapers.size))}
-        }else refreshOnlineWallpaper()
+        } else if(current.wallpaperMode==WallpaperMode.ONLINE && !current.onlineWallpaperSource.supportsAutomatic()) {
+            val saved = current.savedOnlineWallpapers.filter { onlineWallpapers.file(it) != null }
+            val matching = saved.filter { it.source == current.onlineWallpaperSource }.ifEmpty { saved }
+            if (matching.isNotEmpty()) {
+                val idx = matching.indexOfFirst { it.fileName == current.onlineWallpaper?.fileName }
+                val next = matching[nextRotationIndex(idx, matching.size)]
+                selectSavedWallpaper(next)
+            }
+        } else refreshOnlineWallpaper()
     }
 
     /** Persist the desired source before fetching so the scheduler can recover from outages.
@@ -189,15 +197,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importProviderImage(uri: android.net.Uri, source: WallpaperSource) {
-        if (wallpaperJob?.isActive == true) return
+        importProviderImages(listOf(uri), source)
+    }
+
+    fun importProviderImages(uris: List<android.net.Uri>, source: WallpaperSource) {
+        val batch = uris.distinct().take(20)
+        if (batch.isEmpty() || wallpaperJob?.isActive == true) return
         wallpaperJob=viewModelScope.launch {
             _wallpaperLoading.value=true
             try {
-                val asset=onlineWallpapers.importImage(uri,source)
-                settingsRepository.update{it.copy(wallpaperMode=WallpaperMode.ONLINE,onlineWallpaperSource=source,onlineWallpaper=asset,onlineWallpaperIntervalMinutes=0,
-                    savedOnlineWallpapers=if(it.savedOnlineWallpapers.size<20)(it.savedOnlineWallpapers+asset).distinctBy{a->a.fileName} else it.savedOnlineWallpapers)}
+                val imported = mutableListOf<OnlineWallpaper>()
+                for (uri in batch) {
+                    runCatching { onlineWallpapers.importImage(uri, source) }.getOrNull()?.let { imported += it }
+                }
+                if (imported.isEmpty()) error("No readable images")
+                val active = imported.first()
+                settingsRepository.update { current ->
+                    val merged = (imported + current.savedOnlineWallpapers).distinctBy { a -> a.fileName }.take(20)
+                    current.copy(
+                        wallpaperMode = WallpaperMode.ONLINE,
+                        onlineWallpaperSource = source,
+                        onlineWallpaper = active,
+                        onlineWallpaperIntervalMinutes = 0,
+                        savedOnlineWallpapers = merged
+                    )
+                }
                 val updated=settingsRepository.settingsFlow.first()
-                withContext(Dispatchers.IO){onlineWallpapers.cleanUnreferenced((updated.savedOnlineWallpapers+listOf(asset)).map{it.fileName}.toSet())}
+                withContext(Dispatchers.IO){onlineWallpapers.cleanUnreferenced((updated.savedOnlineWallpapers+listOfNotNull(updated.onlineWallpaper)).map{it.fileName}.toSet())}
+                val ar = updated.languageCode == "ar"
+                _statusMessage.value = if (imported.size == 1) {
+                    if (ar) "تم استيراد الصورة من ${source.displayName()}." else "Imported 1 photo from ${source.displayName()}."
+                } else {
+                    if (ar) "تم استيراد ${imported.size} صور وحفظها للتبديل." else "Imported ${imported.size} photos and saved them for cycling."
+                }
             } catch(c:kotlinx.coroutines.CancellationException){throw c}
             catch(e:Exception){_statusMessage.value=if(settings.value.languageCode=="ar")"تعذر استيراد الصورة" else "Could not import image"}
             finally{_wallpaperLoading.value=false}
@@ -219,7 +251,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectSavedWallpaper(asset: OnlineWallpaper) {
-        if (onlineWallpapers.file(asset) != null) updateSettings { it.copy(wallpaperMode = WallpaperMode.ONLINE, onlineWallpaper = asset.copy(capturedAt = System.currentTimeMillis()), onlineWallpaperSource = if(asset.source.supportsAutomatic())asset.source else it.onlineWallpaperSource, onlineWallpaperIntervalMinutes=0) }
+        if (onlineWallpapers.file(asset) != null) updateSettings { it.copy(wallpaperMode = WallpaperMode.ONLINE, onlineWallpaper = asset.copy(capturedAt = System.currentTimeMillis()), onlineWallpaperSource = asset.source, onlineWallpaperIntervalMinutes=0) }
     }
     fun forgetSavedWallpaper(asset: OnlineWallpaper) {
         updateSettings { it.copy(savedOnlineWallpapers = it.savedOnlineWallpapers.filterNot { a -> a.fileName == asset.fileName }) }

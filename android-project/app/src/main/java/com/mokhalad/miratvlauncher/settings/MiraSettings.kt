@@ -36,6 +36,8 @@ enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING, ONLIN
     ALMARAI("Almarai", "المراعي (Almarai)"),
     IBM_PLEX_SANS_ARABIC("IBM Plex Sans Arabic", "IBM Plex عربي")
 }
+@Serializable enum class ScreensaverMode { PHOTOS, EFFECTS, BOTH }
+@Serializable enum class ScreensaverEffect { AURORA, COSMIC_STARS, FLOATING_ORBS, COLOR_MESH }
 @Serializable data class FavoriteTeam(val id: String, val name: String, val leagueId: String = "", val league: String = "", val badge: String = "")
 @Serializable data class OnlineWallpaper(val fileName: String, val title: String, val creator: String = "", val license: String = "", val page: String = "", val source: WallpaperSource = WallpaperSource.COMMONS, val capturedAt: Long = 0L)
 
@@ -190,6 +192,17 @@ data class MiraSettings(
     val bundledFont: BundledFont = BundledFont.SYSTEM,
     val customArabicFontPath: String? = null,
     val customEnglishFontPath: String? = null,
+    val screensaverEnabled: Boolean = true,
+    val screensaverIdleMinutes: Int = 5,
+    val screensaverMode: ScreensaverMode = ScreensaverMode.BOTH,
+    val screensaverEffect: ScreensaverEffect = ScreensaverEffect.AURORA,
+    val screensaverPhotoIntervalSec: Int = 12,
+    val screensaverShowClock: Boolean = true,
+    val screensaverShowWeather: Boolean = true,
+    val screensaverShowDate: Boolean = true,
+    val screensaverShowPrayer: Boolean = true,
+    val screensaverShowMatches: Boolean = true,
+    val screensaverShowNews: Boolean = true,
     val remoteBindings: List<RemoteButtonBinding> = defaultRemoteBindings()
 ) {
     companion object {
@@ -275,7 +288,9 @@ fun MiraSettings.sanitized(): MiraSettings {
         manualAppOrder = manualAppOrder.distinct().take(1000),
         folders = folders.distinctBy { it.id }.take(20).map { it.copy(name = it.name.take(40), packageNames = it.packageNames.distinct().take(500)) },
         remoteBindings = remoteBindings.distinctBy { it.buttonId to it.pressType }.take(12),
-        rotatingWallpapers = rotatingWallpapers.filter { it.startsWith("content:") }.distinct().take(20)
+        rotatingWallpapers = rotatingWallpapers.filter { it.startsWith("content:") }.distinct().take(20),
+        screensaverIdleMinutes = screensaverIdleMinutes.coerceIn(0, 60),
+        screensaverPhotoIntervalSec = screensaverPhotoIntervalSec.coerceIn(5, 120)
     )
 }
 

@@ -263,7 +263,7 @@ fun WidgetSettingsPanel(id: HomeWidget, settings: MiraSettings, palette: MiraPal
             if(league!=null){
                 Button(onClick={league=null;results=emptyList();teamPage=0;teamFilter="";directory=null},enabled=!searching){Text(l("رجوع للدوريات","Back to leagues"))}
                 Text(league?.name.orEmpty(),color=palette.primary)
-                if(searching)Text(l("تحميل فرق الموسم الحالي…","Loading current-season teams…"))
+                if(searching)Text(l("تحميل فرق الموسم الحالي…","Loading current-season teams…"),color=palette.textSecondary)
                 else if(directory!=null){
                     Text(l("عدد الفرق المتاحة: ${results.size}","Available teams: ${results.size}"),color=palette.primary)
                     if(directory?.fullRoster==true)Text(l("قائمة الموسم الحالي · OpenFootball","Current-season roster · OpenFootball"),fontSize=12.sp,color=palette.textSecondary)
@@ -272,7 +272,7 @@ fun WidgetSettingsPanel(id: HomeWidget, settings: MiraSettings, palette: MiraPal
                 }
             }else{
                 ExpandableSearchField(leagueFilter,{leagueFilter=it.take(70);leaguePage=0},l("بحث عن دوري أو بطولة","Find league or competition"),palette,Modifier.fillMaxWidth(),ar)
-                if(loadingLeagues)Text(l("تحميل الدوريات…","Loading leagues…"))
+                if(loadingLeagues)Text(l("تحميل الدوريات…","Loading leagues…"),color=palette.textSecondary)
                 if(leagueError)Button(onClick={loadLeagues()}){Text(l("تعذر التحميل؛ إعادة المحاولة","Retry leagues"))}
                 val filtered=leagues.filter{it.name.contains(leagueFilter,true)||it.alternate.contains(leagueFilter,true)}
                 filtered.drop(leaguePage*15).take(15).forEach{entry->Button(onClick={openLeague(entry)},enabled=!searching,modifier=Modifier.fillMaxWidth()){Text(entry.name)}}

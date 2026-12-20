@@ -58,5 +58,15 @@ The code and CI workflow have been extended; APKs are retained as Actions artifa
 - Added static `Regular` & `Bold` TrueType fonts (all SIL OFL 1.1, Arabic + Latin coverage, ~1.28 MB total) for **Cairo**, **Tajawal**, **Almarai**, and **IBM Plex Sans Arabic** alongside **El Messiri** in `res/font/` and `BundledFont`.
 - Left **Dubai** out of the repository because it uses a proprietary EULA restricting redistribution; users can import their own licensed `.ttf`/`.otf` copy via the Settings font importer.
 
+## 1.6.5 — Google Photos picker & saved photo cycling
+- Exposed **Google Photos** directly in **Settings → Wallpapers** and the **Online wallpapers** popup using Android Photo Picker (`PickVisualMedia` / `PickMultipleVisualMedia` up to 20 photos) with automatic fallback to the document picker (`OpenDocument` / `OpenMultipleDocuments`) on TV ROMs without the system Photo Picker.
+- Added an **Open Google Photos** shortcut launching `com.google.android.apps.photos` when installed or `https://photos.google.com/` otherwise.
+- Copied selected images into internal app storage with display-name preservation so wallpapers persist across reboots, and enabled short-press wallpaper cycling through saved Google Photos. Note: automatic background OAuth cloud syncing is not included because Google deprecated broad Library API read access in favor of user-initiated Picker sessions requiring an OAuth client ID.
+
+## 1.6.6 — Ambient screensaver & contrast-inverted theme fix
+- Added full-screen **MiraScreensaver** with Ken Burns photo slideshows (online, Google Photos, or rotating wallpapers) and four animated Compose `Canvas` effects (**Aurora**, **Cosmic Stars**, **Floating Orbs**, **Color Mesh**), subtle anti-burn-in drift, and optional Android TV **DreamService** (`MiraDreamService`) registration.
+- Displays a bottom RTL/LTR **news ticker bar**, **1–2 fixed rows of favorite team matches** directly above the ticker, **next prayer name + live countdown**, and a **large visual bottom-right clock** with **weather & date** underneath.
+- Fixed dark-theme black text across the entire app and floating overlay by wrapping both `androidx.tv.material3.MaterialTheme` and `androidx.compose.material3.MaterialTheme`, providing `LocalContentColor` + luminance-based `contrastTextFor(...)` polarity helpers, moving all popups/dialogs inside `MiraFontTheme`, and adding explicit contrast colors to text fields, sliders, and list labels.
+
 
 

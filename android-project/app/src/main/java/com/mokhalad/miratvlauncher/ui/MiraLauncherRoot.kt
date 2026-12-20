@@ -123,7 +123,9 @@ enum class MiraNavDestination(val labelEn: String, val labelAr: String) {
 fun MiraLauncherRoot(
     viewModel: MainViewModel,
     initialDestination: MiraNavDestination = MiraNavDestination.HOME,
-    navigationVersion: Int = 0
+    navigationVersion: Int = 0,
+    lastInteractionMs: Long = 0L,
+    onUserActivity: () -> Unit = {}
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val apps by viewModel.apps.collectAsStateWithLifecycle()
@@ -151,6 +153,7 @@ fun MiraLauncherRoot(
     var homeQuery by remember { mutableStateOf("") }
     var popup by remember { mutableStateOf<String?>(null) }
     var widgetConfig by remember { mutableStateOf<HomeWidget?>(null) }
+    var screensaverActive by remember { mutableStateOf(false) }
     var clockText by remember { mutableStateOf("") }
     var dateText by remember { mutableStateOf("") }
     val network = rememberNetworkIndicator()
@@ -206,6 +209,27 @@ fun MiraLauncherRoot(
         }
     }
     val wallpaperLifecycle=LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(
+        wallpaperLifecycle,
+        settings.screensaverEnabled,
+        settings.screensaverIdleMinutes,
+        lastInteractionMs,
+        screensaverActive,
+        currentDest,
+        popup,
+        widgetConfig,
+        selectedContextApp
+    ) {
+        if (!settings.screensaverEnabled || settings.screensaverIdleMinutes <= 0 || screensaverActive) return@LaunchedEffect
+        if (currentDest != MiraNavDestination.HOME || popup != null || widgetConfig != null || selectedContextApp != null) return@LaunchedEffect
+        wallpaperLifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val timeoutMs = settings.screensaverIdleMinutes.coerceIn(1, 60) * 60_000L
+            val elapsed = (System.currentTimeMillis() - lastInteractionMs).coerceAtLeast(0L)
+            val wait = (timeoutMs - elapsed).coerceAtLeast(0L)
+            delay(wait)
+            screensaverActive = true
+        }
+    }
     LaunchedEffect(wallpaperLifecycle,settings.wallpaperMode, settings.onlineWallpaperIntervalMinutes, settings.onlineWallpaperSource,
         settings.onlineWallpaper?.capturedAt,settings.onlineWallpaper?.source) {
         val interval = settings.onlineWallpaperIntervalMinutes
@@ -223,7 +247,7 @@ fun MiraLauncherRoot(
     }
     val density = LocalDensity.current
     CompositionLocalProvider(LocalButtonOpacity provides settings.buttonOpacity, LocalDensity provides Density(density.density, density.fontScale * settings.bodyFontScale.coerceIn(0.85f, 1.3f))) {
-        MiraFontTheme(settings) {
+        MiraFontTheme(settings, paletteOverride = palette) {
             Box(Modifier.fillMaxSize().background(palette.background)) {
                 MiraWallpaper(settings, currentDest, palette)
                 Column(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 14.dp)) {
@@ -235,6 +259,7 @@ fun MiraLauncherRoot(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (currentDest != MiraNavDestination.HOME)
                                 TvIconAction(Icons.Default.Home, if (ar) "الرئيسية" else "Home", palette, { currentDest = MiraNavDestination.HOME })
+                            TvIconAction(Icons.Default.Bedtime, if (ar) "شاشة التوقف" else "Screensaver", palette, { screensaverActive = true })
                             TvIconAction(Icons.Default.Wallpaper,
                                 if (loadingWallpaper) (if(ar) "جاري تحميل خلفية" else "Fetching wallpaper") else (if (ar) "خلفية جديدة؛ ضغط مطول للإعدادات" else "Next wallpaper; long press for options"),
                                 palette, { if (!loadingWallpaper) viewModel.nextWallpaper() }, onLongClick = { popup = "wallpaper" },
@@ -298,34 +323,55 @@ fun MiraLauncherRoot(
                             MiraNavDestination.STORAGE -> StorageScreen(storageSummary,palette,ar,{viewModel.systemActions.openAppDetails(it)},
                                 {viewModel.systemActions.requestUninstall(it)},{viewModel.systemActions.openStorageSettings()})
                             MiraNavDestination.REMOTE -> RemoteKeyTesterScreen(settings,capabilities,palette,ar,viewModel)
-                            MiraNavDestination.SETTINGS -> SettingsScreen(settings,capabilities,palette,ar,viewModel,
-                                onNavigate={currentDest=it}, onWallpaper={popup="wallpaper"}, onWidget={widgetConfig=it})
+                            MiraNavDestination.SETTINGS -> SettingsScreen(
+                                settings, capabilities, palette, ar, viewModel,
+                                onNavigate = { currentDest = it },
+                                onWallpaper = { popup = "wallpaper" },
+                                onWidget = { widgetConfig = it },
+                                onOpenScreensaver = { screensaverActive = true }
+                            )
                         }
                     }
                 }
+
+                // Render all popups/dialogs INSIDE MiraFontTheme so custom fonts and contrast colors apply everywhere.
+                when(popup) {
+                    "inputs" -> InputPopup(inputs,palette,ar,viewModel,{popup=null},{currentDest=MiraNavDestination.INPUTS})
+                    "layout" -> LayoutChooser(settings,palette,ar,viewModel){popup=null}
+                    "wallpaper" -> WallpaperPopup(settings,palette,ar,viewModel){popup=null}
+                }
+                widgetConfig?.let { id -> WidgetSettingsPanel(id,settings,palette,ar,viewModel){widgetConfig=null} }
+                selectedContextApp?.let { app ->
+                    AppContextDialog(app,settings,palette,ar,
+                        onDismiss={selectedContextApp=null},
+                        onOpen={selectedContextApp=null;viewModel.appRepository.launchApp(app.packageName)},
+                        onToggleFavorite={viewModel.toggleFavorite(app.packageName)},
+                        onToggleHidden={viewModel.toggleHidden(app.packageName);selectedContextApp=null},
+                        onStartMove={startMove(app)},
+                        canMove=selectedContextSection!="recent",
+                        onAddFolder={id->viewModel.toggleAppFolder(id,app.packageName)},
+                        onAppInfo={selectedContextApp=null;viewModel.systemActions.openAppDetails(app.packageName)},
+                        onUninstall={selectedContextApp=null;viewModel.systemActions.requestUninstall(app.packageName)})
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = screensaverActive,
+                    enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(600)),
+                    exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(350))
+                ) {
+                    MiraScreensaver(
+                        settings = settings,
+                        palette = palette,
+                        isArabic = ar,
+                        sportsKey = sportsKey,
+                        onDismiss = {
+                            screensaverActive = false
+                            onUserActivity()
+                        }
+                    )
+                }
             }
         }
-    }
-
-    CompositionLocalProvider(LocalButtonOpacity provides settings.buttonOpacity) {
-    when(popup) {
-        "inputs" -> InputPopup(inputs,palette,ar,viewModel,{popup=null},{currentDest=MiraNavDestination.INPUTS})
-        "layout" -> LayoutChooser(settings,palette,ar,viewModel){popup=null}
-        "wallpaper" -> WallpaperPopup(settings,palette,ar,viewModel){popup=null}
-    }
-    widgetConfig?.let { id -> WidgetSettingsPanel(id,settings,palette,ar,viewModel){widgetConfig=null} }
-    selectedContextApp?.let { app ->
-        AppContextDialog(app,settings,palette,ar,
-            onDismiss={selectedContextApp=null},
-            onOpen={selectedContextApp=null;viewModel.appRepository.launchApp(app.packageName)},
-            onToggleFavorite={viewModel.toggleFavorite(app.packageName)},
-            onToggleHidden={viewModel.toggleHidden(app.packageName);selectedContextApp=null},
-            onStartMove={startMove(app)},
-            canMove=selectedContextSection!="recent",
-            onAddFolder={id->viewModel.toggleAppFolder(id,app.packageName)},
-            onAppInfo={selectedContextApp=null;viewModel.systemActions.openAppDetails(app.packageName)},
-            onUninstall={selectedContextApp=null;viewModel.systemActions.requestUninstall(app.packageName)})
-    }
     }
 }
 
