@@ -28,6 +28,8 @@ import androidx.tv.material3.lightColorScheme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
+import com.mokhalad.miratvlauncher.R
+import com.mokhalad.miratvlauncher.settings.BundledFont
 import com.mokhalad.miratvlauncher.settings.MiraSettings
 import com.mokhalad.miratvlauncher.settings.WallpaperMode
 import com.mokhalad.miratvlauncher.theme.MiraPalette
@@ -41,12 +43,35 @@ import java.io.File
 fun MiraFontTheme(settings: MiraSettings, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val path = if (settings.languageCode.startsWith("ar")) settings.customArabicFontPath else settings.customEnglishFontPath
-    val family = remember(path) {
-        runCatching {
+    val family = remember(path, settings.bundledFont) {
+        val custom = runCatching {
             val file = File(requireNotNull(path)).canonicalFile
             require(file.parentFile == context.filesDir.canonicalFile && file.exists())
             FontFamily(Font(file))
         }.getOrNull()
+        custom ?: when (settings.bundledFont) {
+            BundledFont.EL_MESSIRI -> FontFamily(
+                Font(R.font.el_messiri_regular, FontWeight.Normal),
+                Font(R.font.el_messiri_bold, FontWeight.Bold)
+            )
+            BundledFont.CAIRO -> FontFamily(
+                Font(R.font.cairo_regular, FontWeight.Normal),
+                Font(R.font.cairo_bold, FontWeight.Bold)
+            )
+            BundledFont.TAJAWAL -> FontFamily(
+                Font(R.font.tajawal_regular, FontWeight.Normal),
+                Font(R.font.tajawal_bold, FontWeight.Bold)
+            )
+            BundledFont.ALMARAI -> FontFamily(
+                Font(R.font.almarai_regular, FontWeight.Normal),
+                Font(R.font.almarai_bold, FontWeight.Bold)
+            )
+            BundledFont.IBM_PLEX_SANS_ARABIC -> FontFamily(
+                Font(R.font.ibm_plex_sans_arabic_regular, FontWeight.Normal),
+                Font(R.font.ibm_plex_sans_arabic_bold, FontWeight.Bold)
+            )
+            BundledFont.SYSTEM -> null
+        }
     }
     val type = MaterialTheme.typography
     val typography = if (family == null) type else type.copy(

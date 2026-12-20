@@ -263,11 +263,29 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
             Choices(TitleEffect.entries, settings.titleEffect, { it.name }) { effect -> update { it.copy(titleEffect = effect) } }
             NumberControl(l("حجم العنوان", "Title size"), settings.titleFontSizeSp.toInt(), 24..52, 2) { n -> update { it.copy(titleFontSizeSp = n.toFloat()) } }
             NumberControl(l("حجم النص %", "Text scale %"), (settings.bodyFontScale * 100).toInt(), 85..130, 5) { n -> update { it.copy(bodyFontScale = n / 100f) } }
+            Text(l("الخطوط المدمجة", "Built-in fonts"), color = palette.textPrimary, fontSize = 13.sp)
+            Choices(BundledFont.entries, settings.bundledFont, { if (isArabic) it.labelAr else it.labelEn }) { chosen ->
+                update {
+                    it.copy(
+                        bundledFont = chosen,
+                        customArabicFontPath = null,
+                        customEnglishFontPath = null
+                    )
+                }
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { Button(onClick = { fontLanguage = "ar"; invokePicker { fontPicker.launch(arrayOf("*/*")) } }) { Text(l("استيراد خط عربي", "Import Arabic font")) } }
                 item { Button(onClick = { fontLanguage = "en"; invokePicker { fontPicker.launch(arrayOf("*/*")) } }) { Text(l("استيراد خط إنجليزي", "Import English font")) } }
-                item { Button(onClick = { update { it.copy(customArabicFontPath = null, customEnglishFontPath = null) } }) { Text(l("الخط الافتراضي", "Default fonts")) } }
+                item { Button(onClick = { update { it.copy(bundledFont = BundledFont.SYSTEM, customArabicFontPath = null, customEnglishFontPath = null) } }) { Text(l("الخط الافتراضي", "Default fonts")) } }
             }
+            Text(
+                l(
+                    "ملاحظة: الخطوط غير المفتوحة أو التجارية (مثل Dubai وHooj وTeshrin) يمكنك استيراد ملفاتها المُرخصة مباشرةً عبر أزرار الاستيراد أعلاه.",
+                    "Note: Import licensed files for proprietary or commercial fonts (such as Dubai, Hooj, or Teshrin) via the import buttons above."
+                ),
+                color = palette.textSecondary,
+                fontSize = 11.sp
+            )
         }
                         }
                         3 -> {

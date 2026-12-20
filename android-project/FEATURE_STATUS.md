@@ -50,4 +50,13 @@ The code and CI workflow have been extended; APKs are retained as Actions artifa
 - Added direct `RoleManager.ROLE_HOME` request flow, live default launcher status check (`PackageManager.resolveActivity`), and `launchHomeOnBoot` toggle mirrored synchronously to `SharedPreferences` for `BootReceiver`.
 - Extended `BootReceiver` and `AndroidManifest.xml` to handle `QUICKBOOT_POWERON` and safely reopen MIRA after reboot/power-off when enabled by the user (skipped in `OVERLAY_ONLY` mode; never disables stock Google TV). Documented persistent non-root ADB role commands in `ADB_GUIDE.md`.
 
+## 1.6.3 — Built-in El Messiri font & Home search alignment
+- Bundled open-source **El Messiri** (`Regular` & `Bold`, SIL OFL 1.1) inside `res/font/` with a new `BundledFont` selector in **Settings → Appearance & language → Brand & fonts** alongside local `.ttf`/`.otf` importing for user-licensed fonts.
+- Aligned Home `ExpandableSearchField` to the end edge so the collapsed Search icon sits directly next to the layout view button.
+
+## 1.6.4 — Expanded built-in Arabic fonts (5 open-source families)
+- Added static `Regular` & `Bold` TrueType fonts (all SIL OFL 1.1, Arabic + Latin coverage, ~1.28 MB total) for **Cairo**, **Tajawal**, **Almarai**, and **IBM Plex Sans Arabic** alongside **El Messiri** in `res/font/` and `BundledFont`.
+- Left **Dubai** out of the repository because it uses a proprietary EULA restricting redistribution; users can import their own licensed `.ttf`/`.otf` copy via the Settings font importer.
+
+
 

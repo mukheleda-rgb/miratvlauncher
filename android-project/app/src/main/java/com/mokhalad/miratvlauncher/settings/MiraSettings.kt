@@ -28,6 +28,14 @@ enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING, ONLIN
 @Serializable enum class HomeWidget { MATCHES, PRAYER, NEWS, WEATHER, DEVICE, DATE }
 @Serializable enum class WidgetSide { START, END }
 @Serializable enum class NewsSource { BBC_ARABIC, BBC_ENGLISH }
+@Serializable enum class BundledFont(val labelEn: String, val labelAr: String) {
+    SYSTEM("System Default", "خط النظام الافتراضي"),
+    EL_MESSIRI("El Messiri", "المسيري (El Messiri)"),
+    CAIRO("Cairo", "القاهرة (Cairo)"),
+    TAJAWAL("Tajawal", "تجول (Tajawal)"),
+    ALMARAI("Almarai", "المراعي (Almarai)"),
+    IBM_PLEX_SANS_ARABIC("IBM Plex Sans Arabic", "IBM Plex عربي")
+}
 @Serializable data class FavoriteTeam(val id: String, val name: String, val leagueId: String = "", val league: String = "", val badge: String = "")
 @Serializable data class OnlineWallpaper(val fileName: String, val title: String, val creator: String = "", val license: String = "", val page: String = "", val source: WallpaperSource = WallpaperSource.COMMONS, val capturedAt: Long = 0L)
 
@@ -179,6 +187,7 @@ data class MiraSettings(
     val extractPaletteFromWallpaper: Boolean = false,
     val autoStartOverlayHintOnBoot: Boolean = true,
     val launchHomeOnBoot: Boolean = false,
+    val bundledFont: BundledFont = BundledFont.SYSTEM,
     val customArabicFontPath: String? = null,
     val customEnglishFontPath: String? = null,
     val remoteBindings: List<RemoteButtonBinding> = defaultRemoteBindings()
