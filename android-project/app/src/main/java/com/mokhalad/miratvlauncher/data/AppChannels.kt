@@ -26,7 +26,7 @@ object AppChannels {
                     if(owner.isBlank()||name.isBlank())continue
                     val programs=mutableListOf<AppChannelProgram>()
                     runCatching{
-                        resolver.query(programsUri,arrayOf("title","poster_art_uri","intent_uri","package_name"),"channel_id=?",arrayOf(id.toString()),null)?.use{rows->
+                        resolver.query(programsUri.buildUpon().appendQueryParameter("channel",id.toString()).build(),arrayOf("title","poster_art_uri","intent_uri","package_name"),null,null,null)?.use{rows->
                             while(rows.moveToNext()&&programs.size<12){
                                 if(rows.getString(3)!=owner)continue
                                 val title=rows.getString(0).orEmpty()

@@ -18,6 +18,8 @@
 
     <!-- Standard, non-root permissions strictly required for Launcher + Overlay + Device Info -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Optional: requested only when the user enables published TV channels. -->
+    <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />

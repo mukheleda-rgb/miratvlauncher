@@ -52,6 +52,18 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
     var message by remember { mutableStateOf("") }
     var folderName by remember { mutableStateOf("") }
     var resetArmed by remember { mutableStateOf(false) }
+    val tvReadPermission="android.permission.READ_TV_LISTINGS"
+    val channelAccess=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ granted->
+        update{it.copy(showAppChannels=granted)}
+        if(!granted)message=l("لم يمنح إذن قراءة القنوات؛ قد لا يدعمه الجهاز","TV channel permission was not granted or is not supported")
+    }
+    fun toggleChannels(){
+        if(settings.showAppChannels){update{it.copy(showAppChannels=false)};return}
+        val permissionExists=runCatching{context.packageManager.getPermissionInfo(tvReadPermission,0)}.isSuccess
+        if(!permissionExists || androidx.core.content.ContextCompat.checkSelfPermission(context,tvReadPermission)==android.content.pm.PackageManager.PERMISSION_GRANTED)
+            update{it.copy(showAppChannels=true)}
+        else runCatching{channelAccess.launch(tvReadPermission)}.onFailure{message=l("إذن القنوات غير متاح","Channel permission unavailable")}
+    }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -192,7 +204,8 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
             NumberControl(l("شفافية الأزرار %","Button opacity %"),(settings.buttonOpacity*100).toInt(),0..100,5){ n -> update { it.copy(buttonOpacity=n/100f) } }
             Toggle(l("خلفية بطاقة التطبيق","App card background"),settings.showAppCardBackground){update{it.copy(showAppCardBackground=!it.showAppCardBackground)}}
             Choices(AppFocusShape.entries,settings.appFocusShape,{if(it==AppFocusShape.ROUND) l("مؤشر دائري","Round focus") else l("مؤشر مربع","Square focus")}){ shape->update{it.copy(appFocusShape=shape)} }
-            Toggle(l("قنوات التطبيقات المتاحة","Available app channels"),settings.showAppChannels){update{it.copy(showAppChannels=!it.showAppChannels)}}
+            Toggle(l("قنوات التطبيقات المتاحة","Available app channels"),settings.showAppChannels){toggleChannels()}
+            Text(l("تعرض القنوات التي تسمح التطبيقات والنظام بقراءتها فقط.","Only channels published and readable through the TV system are shown."),fontSize=12.sp,color=palette.textSecondary)
             NumberControl(l("استدارة", "Corner radius"), settings.cardCornerRadiusDp.toInt(), 0..32, 2) { n -> update { it.copy(cardCornerRadiusDp = n.toFloat()) } }
             NumberControl(l("التباعد", "Spacing"), settings.itemSpacingDp.toInt(), 4..28, 2) { n -> update { it.copy(itemSpacingDp = n.toFloat()) } }
             Choices(listOf(true,false),settings.clock24Hour,{if(it) l("24 ساعة","24 hours") else l("12 ساعة","12 hours")}){ v->update{it.copy(clock24Hour=v)}}
@@ -296,6 +309,7 @@ internal fun NumberControl(name: String, value: Int, range: IntRange, step: Int 
         Slider(value=position.toFloat(), onValueChange={ v ->
             change(range.first+((v-range.first)/step.coerceAtLeast(1)).roundToInt()*step.coerceAtLeast(1))
         }, valueRange=range.first.toFloat()..range.last.toFloat(),
+            colors=androidx.compose.material3.SliderDefaults.colors(thumbColor=androidx.tv.material3.MaterialTheme.colorScheme.primary,activeTrackColor=androidx.tv.material3.MaterialTheme.colorScheme.primary),
             modifier=Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
                 val e=event.nativeKeyEvent
                 if(e.keyCode==KeyEvent.KEYCODE_DPAD_LEFT || e.keyCode==KeyEvent.KEYCODE_DPAD_RIGHT){
