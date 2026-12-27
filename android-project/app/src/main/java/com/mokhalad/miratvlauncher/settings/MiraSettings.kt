@@ -360,3 +360,10 @@ fun MiraSettings.resolvedHomeClockSize(design: HomeDesign = homeDesign): Float =
 fun MiraSettings.referencedWallpaperFiles(): Set<String> =
     (savedOnlineWallpapers + listOfNotNull(onlineWallpaper) + screensaverSavedWallpapers)
         .map { it.fileName }.toSet()
+
+
+/** One existing setting controls recents in every home layout, including Bento's footer. */
+fun MiraSettings.showsRecentHomeApps(): Boolean = "recent" !in hiddenHomeSections
+
+fun MiraSettings.withRecentHomeAppsVisible(visible: Boolean): MiraSettings =
+    copy(hiddenHomeSections = if (visible) hiddenHomeSections - "recent" else hiddenHomeSections + "recent")

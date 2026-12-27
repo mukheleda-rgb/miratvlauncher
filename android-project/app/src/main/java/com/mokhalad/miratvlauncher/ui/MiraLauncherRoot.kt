@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import com.mokhalad.miratvlauncher.settings.HomeWidget
+import com.mokhalad.miratvlauncher.settings.showsRecentHomeApps
 import com.mokhalad.miratvlauncher.settings.HomeDesign
 import com.mokhalad.miratvlauncher.settings.resolvedHomeClockSize
 import com.mokhalad.miratvlauncher.settings.WidgetSide
@@ -700,7 +701,7 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
                     }
                 }
             }
-            if (settings.homeDesign == HomeDesign.BENTO && "recent" !in settings.hiddenHomeSections) {
+            if (settings.homeDesign == HomeDesign.BENTO && settings.showsRecentHomeApps()) {
                 Column(Modifier.fillMaxWidth().background(palette.surface.copy(alpha = settings.widgetOpacity),
                     RoundedCornerShape(12.dp)).padding(5.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(if (ar) "آخر ٣ تطبيقات" else "Last 3 apps", color = palette.textPrimary, fontSize = 12.sp)

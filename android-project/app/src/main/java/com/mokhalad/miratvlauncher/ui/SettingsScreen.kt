@@ -268,9 +268,23 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
         item {
             Heading(l("ترتيب أقسام الرئيسية", "Home section order"), palette)
             Toggle(l("عرض صف المفضلة الثابت","Show pinned favorites"),"favorites" !in settings.hiddenHomeSections){update{it.copy(hiddenHomeSections=if("favorites" in it.hiddenHomeSections)it.hiddenHomeSections-"favorites" else it.hiddenHomeSections+"favorites")}}
-            OrderedControls((settings.homeSectionOrder + listOf("recent", "apps", "folders")).distinct().filterNot { it == "inputs" || it=="favorites" }, settings.hiddenHomeSections,
-                onOrder = { order -> update { it.copy(homeSectionOrder = listOf("favorites")+order) } },
-                onHidden = { hidden -> update { it.copy(hiddenHomeSections = hidden) } })
+            Toggle(l("عرض التطبيقات المستخدمة مؤخراً", "Show recently used apps"), settings.showsRecentHomeApps()) {
+                update { it.withRecentHomeAppsVisible(!it.showsRecentHomeApps()) }
+            }
+            OrderedControls(
+                (settings.homeSectionOrder + listOf("recent", "apps", "folders")).distinct()
+                    .filterNot { it == "inputs" || it == "favorites" },
+                settings.hiddenHomeSections,
+                onOrder = { order -> update { it.copy(homeSectionOrder = listOf("favorites") + order) } },
+                onHidden = { hidden -> update { it.copy(hiddenHomeSections = hidden) } },
+                label = { id -> when (id) {
+                    "recent" -> l("المستخدمة مؤخراً", "Recently used")
+                    "apps" -> l("كل التطبيقات", "All apps")
+                    "folders" -> l("المجلدات", "Folders")
+                    else -> id
+                } },
+                visibilityManagedSeparately = setOf("recent")
+            )
         }
         item {
             Heading(l("المجلدات", "App folders"), palette)
@@ -666,11 +680,17 @@ internal fun NumberControl(name: String, value: Int, range: IntRange, step: Int 
     }
 }
 @Composable
-private fun OrderedControls(order: List<String>, hidden: Set<String>, onOrder: (List<String>) -> Unit, onHidden: (Set<String>) -> Unit) {
+private fun OrderedControls(order: List<String>, hidden: Set<String>, onOrder: (List<String>) -> Unit,
+    onHidden: (Set<String>) -> Unit, label: (String) -> String = { it.replace('_', ' ') },
+    visibilityManagedSeparately: Set<String> = emptySet()) {
     order.forEachIndexed { i, id ->
         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(id.replace('_',' '), color = androidx.tv.material3.MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
-            Button(onClick = { onHidden(if (id in hidden) hidden - id else hidden + id) }) { Text(if (id in hidden) "○" else "✓") }
+            Text(label(id), color = androidx.tv.material3.MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
+            if (id !in visibilityManagedSeparately) {
+                Button(onClick = { onHidden(if (id in hidden) hidden - id else hidden + id) }) {
+                    Text(if (id in hidden) "○" else "✓")
+                }
+            }
             Button(onClick = { val list = order.toMutableList(); list.add(i - 1, list.removeAt(i)); onOrder(list) }, enabled = i > 0) { Text("↑") }
             Button(onClick = { val list = order.toMutableList(); list.add(i + 1, list.removeAt(i)); onOrder(list) }, enabled = i < order.lastIndex) { Text("↓") }
         }
