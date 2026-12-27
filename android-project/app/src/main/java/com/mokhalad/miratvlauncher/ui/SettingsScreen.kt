@@ -9,6 +9,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,6 +32,8 @@ import android.view.KeyEvent
 import kotlin.math.roundToInt
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -622,12 +625,27 @@ private fun Toggle(name: String, enabled: Boolean, onClick: () -> Unit) {
 internal fun NumberControl(name: String, value: Int, range: IntRange, step: Int = 1, onChange: (Int) -> Unit) {
     var position by remember(value,range) { mutableIntStateOf(value.coerceIn(range)) }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    var focused by remember { mutableStateOf(false) }
+    val colors = androidx.tv.material3.MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
     fun change(n: Int) {
         val next = n.coerceIn(range)
         if (next != position) { position = next; onChange(next) }
     }
-    Column(Modifier.fillMaxWidth().padding(vertical=3.dp)) {
-        Text("$name · $position", color = androidx.tv.material3.MaterialTheme.colorScheme.onBackground)
+    // Observe the Slider's own focus target; don't add a second stop for the D-pad.
+    // Keep padding and border width stable so focusing a control never jumps the list.
+    Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)
+        .background(if (focused) colors.primary.copy(alpha = .10f) else Color.Transparent, shape)
+        .border(2.dp, if (focused) colors.primary else Color.Transparent, shape)
+        .padding(horizontal = 10.dp, vertical = 5.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(name, modifier = Modifier.weight(1f), color = if (focused) colors.primary else colors.onBackground,
+                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal)
+            Text(position.toString(), color = if (focused) colors.onPrimary else colors.onBackground,
+                modifier = Modifier.background(if (focused) colors.primary else Color.Transparent,
+                    RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
+        }
         Slider(value=position.toFloat(), onValueChange={ v ->
             change(range.first+((v-range.first)/step.coerceAtLeast(1)).roundToInt()*step.coerceAtLeast(1))
         }, valueRange=range.first.toFloat()..range.last.toFloat(),
@@ -636,7 +654,7 @@ internal fun NumberControl(name: String, value: Int, range: IntRange, step: Int 
                 activeTrackColor=androidx.tv.material3.MaterialTheme.colorScheme.primary,
                 inactiveTrackColor=androidx.tv.material3.MaterialTheme.colorScheme.onBackground.copy(alpha=0.25f)
             ),
-            modifier=Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
+            modifier=Modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus }.onPreviewKeyEvent { event ->
                 val e=event.nativeKeyEvent
                 if(e.keyCode==KeyEvent.KEYCODE_DPAD_LEFT || e.keyCode==KeyEvent.KEYCODE_DPAD_RIGHT){
                     if(e.action==KeyEvent.ACTION_DOWN) {
