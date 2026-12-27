@@ -22,6 +22,7 @@ import com.mokhalad.miratvlauncher.data.OnlineWallpaperRepository
 import com.mokhalad.miratvlauncher.data.displayName
 import com.mokhalad.miratvlauncher.data.supportsAutomatic
 import com.mokhalad.miratvlauncher.settings.nextRotationIndex
+import com.mokhalad.miratvlauncher.settings.referencedWallpaperFiles
 import com.mokhalad.miratvlauncher.settings.OnlineWallpaper
 import com.mokhalad.miratvlauncher.settings.WallpaperMode
 import com.mokhalad.miratvlauncher.settings.WallpaperSource
@@ -185,8 +186,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val updated = settingsRepository.settingsFlow.first()
                 withContext(Dispatchers.IO) {
-                    if(updated.onlineWallpaper?.fileName!=downloaded.fileName)onlineWallpapers.file(downloaded)?.delete()
-                    onlineWallpapers.cleanUnreferenced((updated.savedOnlineWallpapers + listOfNotNull(updated.onlineWallpaper)).map { it.fileName }.toSet())
+                    if(downloaded.fileName !in updated.referencedWallpaperFiles()) onlineWallpapers.file(downloaded)?.delete()
+                    onlineWallpapers.cleanUnreferenced(updated.referencedWallpaperFiles())
                 }
                 if(!automatic)_statusMessage.value=null
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -224,7 +225,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 val updated=settingsRepository.settingsFlow.first()
-                withContext(Dispatchers.IO){onlineWallpapers.cleanUnreferenced((updated.savedOnlineWallpapers+listOfNotNull(updated.onlineWallpaper)).map{it.fileName}.toSet())}
+                withContext(Dispatchers.IO){onlineWallpapers.cleanUnreferenced(updated.referencedWallpaperFiles())}
                 val ar = updated.languageCode == "ar"
                 _statusMessage.value = if (imported.size == 1) {
                     if (ar) "تم استيراد الصورة من ${source.displayName()}." else "Imported 1 photo from ${source.displayName()}."

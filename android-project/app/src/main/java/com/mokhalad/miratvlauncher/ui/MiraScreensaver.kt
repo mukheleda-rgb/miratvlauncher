@@ -119,26 +119,16 @@ fun MiraScreensaver(
         runCatching { focus.requestFocus() }
     }
 
-    val photoSources = remember(
-        settings.savedOnlineWallpapers,
-        settings.onlineWallpaper,
-        settings.rotatingWallpapers,
-        settings.wallpaperUri
-    ) {
+    val photoSources = remember(settings.screensaverSavedWallpapers, settings.screensaverPhotoUris) {
         buildList<Any> {
-            settings.onlineWallpaper?.let { onlineRepo.file(it)?.let(::add) }
-            settings.savedOnlineWallpapers.forEach { asset ->
+            settings.screensaverSavedWallpapers.forEach { asset ->
                 onlineRepo.file(asset)?.let { file ->
                     if (none { it is File && it.absolutePath == file.absolutePath }) add(file)
                 }
             }
-            settings.rotatingWallpapers.forEach { raw ->
-                runCatching { Uri.parse(raw).takeIf { it.scheme == "content" } }.getOrNull()?.let(::add)
-            }
-            settings.wallpaperUri?.let { raw ->
-                runCatching { Uri.parse(raw).takeIf { it.scheme == "content" } }.getOrNull()?.let { u ->
-                    if (none { it == u }) add(u)
-                }
+            settings.screensaverPhotoUris.forEach { raw ->
+                runCatching { Uri.parse(raw).takeIf { it.scheme == "content" } }
+                    .getOrNull()?.let { uri -> if (none { it == uri }) add(uri) }
             }
         }
     }
@@ -147,7 +137,9 @@ fun MiraScreensaver(
     var slideIndex by remember { mutableIntStateOf(0) }
     var showEffectCycle by remember { mutableStateOf(settings.screensaverMode == ScreensaverMode.EFFECTS) }
 
-    LaunchedEffect(settings.screensaverMode, photoSources.size, intervalMs) {
+    LaunchedEffect(settings.screensaverMode, photoSources, intervalMs) {
+        slideIndex = 0
+        showEffectCycle = settings.screensaverMode == ScreensaverMode.EFFECTS || photoSources.isEmpty()
         while (true) {
             delay(intervalMs)
             when (settings.screensaverMode) {

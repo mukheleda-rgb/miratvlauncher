@@ -82,6 +82,7 @@ fun Modifier.remoteReleaseClick(onClick: () -> Unit, onLongClick: () -> Unit): M
 }
 
 val LocalButtonOpacity = compositionLocalOf { .84f }
+internal val LocalCompactHeader = compositionLocalOf { false }
 
 @Composable
 internal fun Button(onClick:()->Unit,modifier:Modifier=Modifier,enabled:Boolean=true,content:@Composable RowScope.()->Unit){
@@ -103,11 +104,11 @@ fun TvIconAction(icon: ImageVector, label: String, palette: MiraPalette, onClick
                  tint: androidx.compose.ui.graphics.Color = palette.textPrimary) {
     val input = if (onLongClick != null) modifier.remoteReleaseClick(onClick, onLongClick) else modifier
     Surface(onClick = onClick, onLongClick = onLongClick,
-        modifier = input.size(40.dp),
+        modifier = input.size(if (LocalCompactHeader.current) 31.dp else 40.dp),
         colors = ClickableSurfaceDefaults.colors(containerColor = palette.surface.copy(alpha=LocalButtonOpacity.current), focusedContainerColor = palette.surfaceElevated.copy(alpha = LocalButtonOpacity.current.coerceAtLeast(.12f))),
         border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, palette.focusBorder), shape = CircleShape)),
         shape = ClickableSurfaceDefaults.shape(CircleShape)) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(icon, label, tint = tint, modifier = Modifier.size(21.dp)) }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(icon, label, tint = tint, modifier = Modifier.size(if (LocalCompactHeader.current) 17.dp else 21.dp)) }
     }
 }
 
@@ -353,4 +354,23 @@ fun openGooglePhotos(context: Context): Boolean {
     }.getOrNull()
     if (launch != null && runCatching { context.startActivity(launch) }.isSuccess) return true
     return openWeb(context, "https://photos.google.com/")
+}
+
+@Composable
+internal fun HomeSearchPopup(query: String, onQueryChange: (String) -> Unit,
+    palette: MiraPalette, ar: Boolean, onDismiss: () -> Unit) {
+    var draft by remember(query) { mutableStateOf(query) }
+    FloatingMenu(if (ar) "بحث عن تطبيق" else "Search apps", palette, ar, onDismiss) {
+        OutlinedTextField(value = draft, onValueChange = { draft = it }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text(if (ar) "اسم التطبيق" else "App name") })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onQueryChange(draft.trim()); onDismiss() }) {
+                Text(if (ar) "بحث" else "Search")
+            }
+            Button(onClick = { onQueryChange(""); onDismiss() }) {
+                Text(if (ar) "مسح البحث" else "Clear search")
+            }
+        }
+    }
 }

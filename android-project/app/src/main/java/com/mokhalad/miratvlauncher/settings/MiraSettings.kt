@@ -47,7 +47,10 @@ enum class HomeDesign(val labelAr: String, val labelEn: String) {
     CLASSIC("التصميم الحالي", "Classic"),
     MAIN("أ · الساعة والمفضلة", "A · Clock & favorites"),
     SPLIT("ب · اللوحة الجانبية", "B · Split dashboard"),
-    TIMELINE("ج · الخط الزمني", "C · Timeline");
+    TIMELINE("ج · الخط الزمني", "C · Timeline"),
+    ZEN("د · الساعة الهادئة", "D · Zen"),
+    HERO("هـ · التطبيق البارز", "E · Hero"),
+    BENTO("و · شبكة المعلومات", "F · Bento");
 
     fun label(ar: Boolean): String = if (ar) labelAr else labelEn
 }
@@ -119,7 +122,7 @@ data class CustomInputMeta(
 
 @Serializable
 data class MiraSettings(
-    val version: Int = 3,
+    val version: Int = 4,
     val operationMode: OperationMode = OperationMode.COMBINED,
     val languageCode: String = "ar",
     val themeId: MiraThemeId = MiraThemeId.OCEAN_BLUE,
@@ -138,6 +141,9 @@ data class MiraSettings(
     // Null inherits the existing global card opacity until the user customizes channels.
     val channelCardOpacity: Float? = null,
     val clock24Hour: Boolean = true,
+    val homeClockSizeSp: Float? = null,
+    val compactWidgetWidthDp: Int = 200,
+    val compactWidgetHeightDp: Int = 160,
     val gridColumns: Int = 5,
     val cardHeightDp: Float = 128f,
     val cardWidthDp: Float = 196f,
@@ -211,6 +217,8 @@ data class MiraSettings(
     val screensaverEnabled: Boolean = true,
     val screensaverIdleMinutes: Int = 5,
     val screensaverMode: ScreensaverMode = ScreensaverMode.BOTH,
+    val screensaverPhotoUris: List<String> = emptyList(),
+    val screensaverSavedWallpapers: List<OnlineWallpaper> = emptyList(),
     val screensaverEffect: ScreensaverEffect = ScreensaverEffect.AURORA,
     val screensaverPhotoIntervalSec: Int = 12,
     val screensaverShowClock: Boolean = true,
@@ -256,7 +264,18 @@ fun MiraSettings.sanitized(): MiraSettings {
     val home = listOf("favorites", "recent", "inputs", "apps", "folders")
     val quick = defaults.quickSettingOrder
     return copy(
-        version = 3,
+        version = 4,
+        homeClockSizeSp = homeClockSizeSp?.let { safe(it, 16f, 120f, 48f) },
+        compactWidgetWidthDp = compactWidgetWidthDp.coerceIn(140, 420),
+        compactWidgetHeightDp = compactWidgetHeightDp.coerceIn(110, 340),
+        screensaverPhotoUris = (if (version < 4)
+            screensaverPhotoUris + rotatingWallpapers + listOfNotNull(wallpaperUri)
+            else screensaverPhotoUris).filter { it.startsWith("content:") }.distinct().take(20),
+        screensaverSavedWallpapers = (if (version < 4)
+            screensaverSavedWallpapers + listOfNotNull(onlineWallpaper) + savedOnlineWallpapers
+            else screensaverSavedWallpapers)
+            .filter { it.fileName.matches(Regex("wall_[0-9a-f-]+\\.jpg")) }
+            .distinctBy { it.fileName }.take(20),
         layoutStyle = if(layoutStyle == AppLayoutStyle.CARDS) AppLayoutStyle.GRID else layoutStyle,
         homeDesignLayouts = homeDesignLayouts.filterKeys { it != HomeDesign.CLASSIC }
             .filterValues { it in AppLayoutStyle.available },
@@ -319,10 +338,24 @@ fun nextRotationIndex(index:Int,count:Int):Int = if(count<=0)0 else if(index !in
 fun MiraSettings.activeHomeLayout(): AppLayoutStyle =
     if (homeDesign == HomeDesign.CLASSIC) layoutStyle
     else homeDesignLayouts[homeDesign] ?: when (homeDesign) {
-        HomeDesign.SPLIT -> AppLayoutStyle.GRID
+        HomeDesign.SPLIT, HomeDesign.BENTO -> AppLayoutStyle.GRID
         else -> AppLayoutStyle.HORIZONTAL_ROWS
     }
 
 fun MiraSettings.withActiveHomeLayout(value: AppLayoutStyle): MiraSettings =
     if (homeDesign == HomeDesign.CLASSIC) copy(layoutStyle = value)
     else copy(homeDesignLayouts = homeDesignLayouts + (homeDesign to value))
+
+/** The clock has its own size; the title, fonts, and card controls stay independent. */
+fun MiraSettings.resolvedHomeClockSize(design: HomeDesign = homeDesign): Float =
+    homeClockSizeSp ?: when (design) {
+        HomeDesign.CLASSIC -> 30f
+        HomeDesign.MAIN -> 62f
+        HomeDesign.SPLIT, HomeDesign.TIMELINE, HomeDesign.HERO, HomeDesign.BENTO -> 50f
+        HomeDesign.ZEN -> 96f
+    }
+
+/** Retain cached images referenced by either independent gallery. */
+fun MiraSettings.referencedWallpaperFiles(): Set<String> =
+    (savedOnlineWallpapers + listOfNotNull(onlineWallpaper) + screensaverSavedWallpapers)
+        .map { it.fileName }.toSet()

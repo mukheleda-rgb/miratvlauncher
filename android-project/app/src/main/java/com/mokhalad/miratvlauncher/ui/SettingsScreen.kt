@@ -89,6 +89,13 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
         val allowed = uris.take(20).filter { persistRead(context, it) }.map(Uri::toString)
         if (allowed.isNotEmpty()) update { it.copy(rotatingWallpapers = allowed, wallpaperMode = WallpaperMode.ROTATING, wallpaperRotationIndex=0) }
     }
+    val screensaverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val allowed = uris.take(20).filter { persistRead(context, it) }.map(Uri::toString)
+        if (allowed.isNotEmpty()) update { current ->
+            current.copy(screensaverPhotoUris = (current.screensaverPhotoUris + allowed).distinct().take(20))
+        }
+        else if (uris.isNotEmpty()) message = l("تعذر حفظ إذن الصور", "Could not retain photo permissions")
+    }
     val googlePhotoSingle = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             viewModel.importProviderImage(uri, WallpaperSource.GOOGLE_PHOTOS)
@@ -201,6 +208,21 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
             Text(l("التصاميم الجديدة لا تغيّر تخطيطك الحالي المحفوظ.",
                 "New designs do not overwrite your saved classic layout."),
                 color = palette.textSecondary, fontSize = 12.sp)
+            NumberControl(l("حجم الساعة في الرئيسية", "Home clock size"),
+                settings.resolvedHomeClockSize().toInt(), 16..120, 2) { n ->
+                update { it.copy(homeClockSizeSp = n.toFloat()) }
+            }
+            if (settings.homeClockSizeSp != null) Button(onClick = { update { it.copy(homeClockSizeSp = null) } }) {
+                Text(l("الحجم الافتراضي للساعة", "Default clock size"))
+            }
+            NumberControl(l("عرض الودجت الأفقي", "Horizontal widget width"),
+                settings.compactWidgetWidthDp, 140..420, 10) { n ->
+                update { it.copy(compactWidgetWidthDp = n) }
+            }
+            NumberControl(l("ارتفاع الودجت الأفقي", "Horizontal widget height"),
+                settings.compactWidgetHeightDp, 110..340, 10) { n ->
+                update { it.copy(compactWidgetHeightDp = n) }
+            }
             Text(l("ترتيب التطبيقات","App arrangement"),color=palette.textPrimary)
             Choices(AppLayoutStyle.available,settings.activeHomeLayout(),{ layoutLabel(it,isArabic) }) { style -> update { it.withActiveHomeLayout(style) } }
             Text(l("شكل التطبيق","Tile appearance"),color=palette.textPrimary)
@@ -331,6 +353,41 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                     ScreensaverMode.BOTH -> l("صور + تأثيرات", "Photos + effects")
                 }
             }) { mode -> update { it.copy(screensaverMode = mode) } }
+            Heading(l("صور شاشة التوقف المستقلة", "Separate screensaver photos"), palette)
+            Text(l("اختيار هذه الصور لا يغيّر خلفية الرئيسية.", "These selections do not change the home wallpaper."),
+                color = palette.textSecondary, fontSize = 12.sp)
+            Button(onClick = { invokePicker { screensaverPicker.launch(arrayOf("image/*")) } }) {
+                Text(l("إضافة صور من الملفات", "Add photos from files"))
+            }
+            settings.screensaverPhotoUris.forEachIndexed { index, uri ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(l("صورة محلية ${index + 1}", "Local photo ${index + 1}"),
+                        color = palette.textPrimary, modifier = Modifier.weight(1f))
+                    TvIconAction(Icons.Default.DeleteOutline, l("إزالة الصورة", "Remove photo"), palette, {
+                        update { it.copy(screensaverPhotoUris = it.screensaverPhotoUris.filterNot { item -> item == uri }) }
+                    })
+                }
+            }
+            val selectable = (listOfNotNull(settings.onlineWallpaper) + settings.savedOnlineWallpapers +
+                settings.screensaverSavedWallpapers).distinctBy { it.fileName }
+            if (selectable.isNotEmpty()) {
+                Text(l("اختيار من الصور المحفوظة", "Choose from saved images"), color = palette.primary)
+                selectable.forEach { asset ->
+                    val chosen = settings.screensaverSavedWallpapers.any { it.fileName == asset.fileName }
+                    Button(onClick = {
+                        update { current ->
+                            val old = current.screensaverSavedWallpapers
+                            current.copy(screensaverSavedWallpapers = if (old.any { it.fileName == asset.fileName })
+                                old.filterNot { it.fileName == asset.fileName } else (old + asset).take(20))
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text((if (chosen) "✓ " else "○ ") + asset.title.take(45))
+                    }
+                }
+            }
+            Button(onClick = { update { it.copy(screensaverPhotoUris = emptyList(), screensaverSavedWallpapers = emptyList()) } }) {
+                Text(l("مسح اختيار صور شاشة التوقف فقط", "Clear screensaver photo selection only"))
+            }
             Text(l("نوع التأثير المتحرك", "Animated effect"), color = palette.textPrimary, fontSize = 13.sp)
             Choices(ScreensaverEffect.entries, settings.screensaverEffect, { fx ->
                 when (fx) {
@@ -363,8 +420,8 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
             }) { Text(l("إعدادات شاشة التوقف بالنظام (Dream)", "System screensaver settings")) }
             Text(
                 l(
-                    "تستخدم الصور المحفوظة من الإنترنت أو صور غوغل أو الصور المتغيرة، وتنتقل تلقائياً إلى التأثيرات إن لم تتوفر صور. اضغط أي زر على الريموت للعودة.",
-                    "Uses your saved online, Google Photos, or rotating wallpapers and falls back to animations if none are saved. Press any remote key to wake."
+                    "تستخدم صور شاشة التوقف المختارة هنا فقط، وتنتقل إلى التأثيرات إن لم تتوفر صور. اضغط أي زر على الريموت للعودة.",
+                    "Uses only the independent screensaver photo selection; falls back to animations if no photos are available. Press any remote key to wake."
                 ),
                 color = palette.textSecondary,
                 fontSize = 11.sp

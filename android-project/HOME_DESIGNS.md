@@ -33,3 +33,22 @@ data provider, so it is not displayed as a live quote.
 CI builds debug, optimized release and compatibility APKs, runs JVM unit
 tests, verifies certificates and tests installation/launch on Android 14.
 A physical TV check is still necessary for OEM-specific remote behavior.
+
+## 1.7.1 refinements
+
+- Three additional native designs: D (Zen, central clock and small app dock),
+  E (Hero, selected live installed app and navigation rail), F (Bento,
+  an information mosaic with clock, real prayer/match data and app grid).
+- Compact two-column previews in Settings. Header has smaller buttons and
+  search/layout shortcuts; the app-count header was removed.
+- Clock size, horizontal widget width and height are separate saved controls.
+- Timeline favorite hero and smaller cards occupy separate full-span rows.
+  App channel viewports reserve a fixed height before directional scrolling.
+- Screensaver photo gallery is independent from the home gallery. Existing
+  photo settings are copied once on migration. Cached photo files remain while
+  either gallery references them; changing or clearing one view cannot change the other.
+
+Manual follow-up: navigate every row with D-pad, including owners with and
+without channels, and verify no height jump; select six designs and Classic,
+change clock and widget dimensions, change screensaver photos separately,
+restart, and confirm that clearing screensaver photos leaves home untouched.
