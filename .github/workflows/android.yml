@@ -5,6 +5,11 @@ on:
     paths:
       - 'android-project/**'
       - '.github/workflows/android.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'android-project/**'
+      - '.github/workflows/android.yml'
   workflow_dispatch:
 permissions:
   contents: write
@@ -40,7 +45,7 @@ jobs:
             keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
       - name: Save development key before build
-        if: steps.dev-key.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && steps.dev-key.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.android/debug.keystore
@@ -102,6 +107,7 @@ jobs:
       - name: APK delivery summary
         run: echo "Signed standard and independent compatibility APKs passed installation smoke testing." >> "$GITHUB_STEP_SUMMARY"
       - name: Publish build (optional if repository token lacks release access)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}

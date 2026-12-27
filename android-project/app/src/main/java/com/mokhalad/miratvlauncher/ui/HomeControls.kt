@@ -186,10 +186,10 @@ fun LayoutChooser(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vie
     FloatingMenu(if (ar) "طريقة العرض" else "App layout", palette, ar, onDismiss) {
         Text(if(ar)"ترتيب التطبيقات" else "Arrangement",color=palette.primary)
         AppLayoutStyle.available.forEach { style ->
-            Button(onClick = { viewModel.updateSettings { it.copy(layoutStyle = style) } }, modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = { viewModel.updateSettings { it.withActiveHomeLayout(style) } }, modifier = Modifier.fillMaxWidth()) {
                 Icon(when(style) { AppLayoutStyle.LIST -> Icons.Default.ViewList; AppLayoutStyle.HORIZONTAL_ROWS -> Icons.Default.ViewStream; else -> Icons.Default.GridView }, null)
                 Spacer(Modifier.width(12.dp)); Text(layoutLabel(style, ar), Modifier.weight(1f))
-                if (settings.layoutStyle == style) Icon(Icons.Default.Check, null)
+                if (settings.activeHomeLayout() == style) Icon(Icons.Default.Check, null)
             }
         }
         Text(if(ar)"شكل أيقونة التطبيق" else "Tile appearance",color=palette.primary)

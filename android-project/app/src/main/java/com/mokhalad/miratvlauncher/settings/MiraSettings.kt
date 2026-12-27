@@ -41,6 +41,17 @@ enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING, ONLIN
 @Serializable data class FavoriteTeam(val id: String, val name: String, val leagueId: String = "", val league: String = "", val badge: String = "")
 @Serializable data class OnlineWallpaper(val fileName: String, val title: String, val creator: String = "", val license: String = "", val page: String = "", val source: WallpaperSource = WallpaperSource.COMMONS, val capturedAt: Long = 0L)
 
+/** A home design is independent of the saved classic app arrangement. */
+@Serializable
+enum class HomeDesign(val labelAr: String, val labelEn: String) {
+    CLASSIC("التصميم الحالي", "Classic"),
+    MAIN("أ · الساعة والمفضلة", "A · Clock & favorites"),
+    SPLIT("ب · اللوحة الجانبية", "B · Split dashboard"),
+    TIMELINE("ج · الخط الزمني", "C · Timeline");
+
+    fun label(ar: Boolean): String = if (ar) labelAr else labelEn
+}
+
 @Serializable
 enum class AppLayoutStyle {
     CARDS, GRID, LIST, HORIZONTAL_ROWS;
@@ -137,6 +148,8 @@ data class MiraSettings(
     val lowResourceMode: Boolean = false,
     val animationSpeedFactor: Float = 1.0f,
     val layoutStyle: AppLayoutStyle = AppLayoutStyle.HORIZONTAL_ROWS,
+    val homeDesign: HomeDesign = HomeDesign.CLASSIC,
+    val homeDesignLayouts: Map<HomeDesign, AppLayoutStyle> = emptyMap(),
     val sortOrder: AppSortOrder = AppSortOrder.MANUAL,
     val showClock: Boolean = true,
     val showWeatherCard: Boolean = true,
@@ -245,6 +258,8 @@ fun MiraSettings.sanitized(): MiraSettings {
     return copy(
         version = 3,
         layoutStyle = if(layoutStyle == AppLayoutStyle.CARDS) AppLayoutStyle.GRID else layoutStyle,
+        homeDesignLayouts = homeDesignLayouts.filterKeys { it != HomeDesign.CLASSIC }
+            .filterValues { it in AppLayoutStyle.available },
         appTileStyle = if(version < 3 && (layoutStyle == AppLayoutStyle.GRID || !showAppCardBackground)) AppTileStyle.ICON else appTileStyle,
         wallpaperMode = if(wallpaperMode in WallpaperMode.available) wallpaperMode else WallpaperMode.SHARED,
         wallpaperUri = if(wallpaperMode == WallpaperMode.PER_SECTION) sectionWallpapers["HOME"] ?: wallpaperUri ?: sectionWallpapers.values.firstOrNull() else wallpaperUri,
@@ -299,3 +314,15 @@ fun MiraSettings.sanitized(): MiraSettings {
 }
 
 fun nextRotationIndex(index:Int,count:Int):Int = if(count<=0)0 else if(index !in 0 until count)0 else (index+1)%count
+
+/** Classic keeps its original preference; each added design has an independent default. */
+fun MiraSettings.activeHomeLayout(): AppLayoutStyle =
+    if (homeDesign == HomeDesign.CLASSIC) layoutStyle
+    else homeDesignLayouts[homeDesign] ?: when (homeDesign) {
+        HomeDesign.SPLIT -> AppLayoutStyle.GRID
+        else -> AppLayoutStyle.HORIZONTAL_ROWS
+    }
+
+fun MiraSettings.withActiveHomeLayout(value: AppLayoutStyle): MiraSettings =
+    if (homeDesign == HomeDesign.CLASSIC) copy(layoutStyle = value)
+    else copy(homeDesignLayouts = homeDesignLayouts + (homeDesign to value))

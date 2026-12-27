@@ -117,7 +117,7 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
     if (result.loading && result.value == null) Text(if (ar) "جاري التحميل…" else "Loading…", color = palette.textSecondary, fontSize = 12.sp)
     if (result.error) Text(if (ar) "تعذر تحديث البيانات" else "Couldn't update data", color = palette.textSecondary, fontSize = 12.sp)
 }
-@Composable private fun MatchesWidget(settings: MiraSettings, today: LocalDate, ar: Boolean, palette: MiraPalette,sportsKey:String) {
+@Composable private fun MatchesWidget(settings: MiraSettings, today: LocalDate, ar: Boolean, palette: MiraPalette,sportsKey:String, compact:Boolean=false) {
     if (settings.favoriteTeams.isEmpty()) {
         Text(if (ar) "اختر فريقاً أو أكثر من إعدادات الودجت" else "Choose one or more favorite teams", color = palette.textSecondary, fontSize = 12.sp)
         return
@@ -127,7 +127,7 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
     FeedNotice(result, ar, palette)
     result.value?.let { fixtures ->
         if (fixtures.isEmpty()) Text(if (ar) "لا توجد مباريات مؤكدة من المصدر اليوم" else "No matches returned by the source today", color = palette.textSecondary, fontSize = 12.sp)
-        fixtures.take(5).forEach { f ->
+        fixtures.take(if(compact) 1 else 5).forEach { f ->
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
                 if(settings.showTeamBadges) TeamBadge(f.homeBadge)
                 Text("${f.home} – ${f.away}", color = palette.textPrimary, fontSize = 13.sp, maxLines = 2,modifier=Modifier.weight(1f))
@@ -161,12 +161,12 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
     }}
     Text(if (ar) "AlAdhan · توقيت محسوب وقد يختلف محلياً" else "AlAdhan · calculated, may differ locally", color = palette.textSecondary, fontSize = 10.sp)
 }
-@Composable private fun NewsWidget(settings: MiraSettings, ar: Boolean, palette: MiraPalette) {
+@Composable private fun NewsWidget(settings: MiraSettings, ar: Boolean, palette: MiraPalette, compact:Boolean=false) {
     val context = LocalContext.current
     var failed by remember { mutableStateOf(false) }
     val result = rememberFeed(settings.newsSource, 20 * 60_000L) { DashboardFeeds.news(settings.newsSource) }
     FeedNotice(result, ar, palette)
-    result.value.orEmpty().take(4).forEach { news ->
+    result.value.orEmpty().take(if(compact) 1 else 4).forEach { news ->
         Surface(onClick = { failed = !openWeb(context, news.link) }, colors = ClickableSurfaceDefaults.colors(containerColor = palette.surfaceElevated.copy(alpha=.38f), focusedContainerColor = palette.surfaceElevated),
             shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)), border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp,palette.focusBorder), shape=RoundedCornerShape(8.dp)))) {
             Text(news.title, color=palette.textPrimary, fontSize=12.sp, maxLines=3, overflow=TextOverflow.Ellipsis, modifier=Modifier.fillMaxWidth().padding(8.dp))
@@ -326,4 +326,88 @@ fun WidgetSettingsPanel(id: HomeWidget, settings: MiraSettings, palette: MiraPal
         }
         Button(onClick={viewModel.updateSettings{if(id==HomeWidget.WEATHER)it.copy(showWeatherCard=false)else it.copy(visibleWidgets=it.visibleWidgets-id)};onDismiss()}){Text(if(id==HomeWidget.WEATHER)l("إخفاء الطقس","Hide weather")else l("إخفاء هذه الودجت","Hide this widget"))}
     }
+}
+
+/** Compact variants use the same live providers and settings as the classic dashboard. */
+@Composable
+internal fun DesignWidgetBody(
+    id: HomeWidget, settings: MiraSettings, palette: MiraPalette, ar: Boolean,
+    info: DeviceInfoSnapshot, sportsKey: String
+) {
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            today = LocalDate.now()
+            delay(60_000L)
+        }
+    }
+    when (id) {
+        HomeWidget.MATCHES -> MatchesWidget(settings, today, ar, palette, sportsKey, compact = true)
+        HomeWidget.PRAYER -> DesignPrayer(settings, palette, ar, timeline = false)
+        HomeWidget.NEWS -> NewsWidget(settings, ar, palette, compact = true)
+        HomeWidget.DEVICE -> Text(
+            ByteFormatter.format(info.storageAvailableBytes),
+            fontSize = 18.sp, color = palette.textPrimary
+        )
+        HomeWidget.DATE -> Text(
+            today.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", if (ar) Locale("ar") else Locale.ENGLISH)),
+            fontSize = 16.sp, color = palette.textPrimary
+        )
+        HomeWidget.WEATHER -> Unit
+    }
+}
+
+@Composable
+internal fun DesignPrayer(settings: MiraSettings, palette: MiraPalette, ar: Boolean, timeline: Boolean) {
+    var now by remember { mutableStateOf(ZonedDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = ZonedDateTime.now()
+            delay(1_000L)
+        }
+    }
+    val today = now.toLocalDate()
+    val result = rememberFeed(
+        listOf(settings.widgetCity, settings.widgetCountry, settings.prayerMethod, settings.prayerSchool, today),
+        60 * 60_000L
+    ) {
+        DashboardFeeds.prayer(settings.widgetCity, settings.widgetCountry,
+            settings.prayerMethod, settings.prayerSchool, today)
+    }
+    val labels = mapOf("Fajr" to "الفجر", "Dhuhr" to "الظهر", "Asr" to "العصر",
+        "Maghrib" to "المغرب", "Isha" to "العشاء")
+    fun label(key: String) = if (ar) labels[key] ?: key else key
+    val schedule = result.value
+    val countdown = schedule?.let { prayerCountdown(it.prayers, now) }
+    FeedNotice(result, ar, palette)
+    if (timeline && schedule != null) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            schedule.today.filter { it.key != "Sunrise" }.forEach { prayer ->
+                val active = countdown?.next?.key == prayer.key
+                Column(
+                    Modifier.weight(1f).background(
+                        if (active) palette.primary.copy(alpha = .22f) else palette.surfaceElevated.copy(alpha = .35f),
+                        RoundedCornerShape(9.dp)
+                    ).padding(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(label(prayer.key), color = if (active) palette.primary else palette.textSecondary,
+                        fontSize = 12.sp, maxLines = 1)
+                    Text(prayer.time, color = palette.textPrimary, fontSize = 16.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+    countdown?.let {
+        val remaining = String.format(Locale.US, "%02d:%02d:%02d",
+            it.seconds / 3600, it.seconds % 3600 / 60, it.seconds % 60)
+        Text(label(it.next.key) + " · " + remaining, color = palette.primary,
+            fontSize = if (timeline) 12.sp else 18.sp, maxLines = 1)
+        LinearProgressIndicator(progress = { it.progress }, modifier = Modifier.fillMaxWidth(),
+            color = palette.primary, trackColor = palette.surfaceElevated)
+    }
+    if (schedule == null && !result.loading && !result.error) {
+        Text(if(ar) "لا توجد بيانات" else "No data", color = palette.textSecondary, fontSize = 12.sp)
+    }
+    Text(if (ar) "AlAdhan · توقيت محسوب" else "AlAdhan · calculated", color = palette.textSecondary, fontSize = 10.sp)
 }

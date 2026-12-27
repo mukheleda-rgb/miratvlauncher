@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import com.mokhalad.miratvlauncher.settings.HomeWidget
+import com.mokhalad.miratvlauncher.settings.HomeDesign
 import com.mokhalad.miratvlauncher.settings.WidgetSide
 import com.mokhalad.miratvlauncher.settings.WallpaperMode
 import androidx.lifecycle.Lifecycle
@@ -146,6 +147,7 @@ fun MiraLauncherRoot(
     }
 
     var currentDest by remember(initialDestination, navigationVersion) { mutableStateOf(initialDestination) }
+    val design = if (currentDest == MiraNavDestination.HOME) settings.homeDesign else HomeDesign.CLASSIC
     val accent = rememberWallpaperAccent(settings, currentDest)
     val palette = if (accent != null) basePalette.copy(primary = accent, focusBorder = accent, gradientStart = accent) else basePalette
     var includeHidden by remember { mutableStateOf(false) }
@@ -252,12 +254,19 @@ fun MiraLauncherRoot(
     CompositionLocalProvider(LocalButtonOpacity provides settings.buttonOpacity, LocalDensity provides Density(density.density, density.fontScale * settings.bodyFontScale.coerceIn(0.85f, 1.3f))) {
         MiraFontTheme(settings, paletteOverride = palette) {
             Box(Modifier.fillMaxSize().background(palette.background)) {
+                if (design != HomeDesign.CLASSIC && palette.isDark)
+                    HomeDesignBackdrop(design, palette)
                 MiraWallpaper(settings, currentDest, palette)
                 Column(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 14.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
-                            MiraTitle(settings, palette)
-                            if (settings.showBrandSignature) Text("by MOKHALAD", color = palette.textSecondary, fontSize = 10.sp)
+                            if (design == HomeDesign.MAIN || design == HomeDesign.TIMELINE) {
+                                HomeDesignClock(settings, palette, clockText, dateText, { widgetConfig = HomeWidget.WEATHER })
+                                if (settings.showBrandSignature) Text("MIRA TV · by MOKHALAD", color = palette.textSecondary, fontSize = 10.sp)
+                            } else {
+                                MiraTitle(settings, palette)
+                                if (settings.showBrandSignature) Text("by MOKHALAD", color = palette.textSecondary, fontSize = 10.sp)
+                            }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (currentDest != MiraNavDestination.HOME)
@@ -275,8 +284,9 @@ fun MiraLauncherRoot(
                                     if (network.online) (if(ar) "الشبكة متصلة بالإنترنت" else "Internet connected") else (if(ar) "لا يوجد اتصال إنترنت مؤكد" else "No validated internet connection"),
                                     palette, { viewModel.systemActions.openWifiSettings() }, tint = if (network.online) Color(0xFF6DDC9B) else palette.textSecondary)
                             }
-                            if (settings.showWeatherCard) HeaderWeather(settings, ar, palette) { widgetConfig = HomeWidget.WEATHER }
-                            if (settings.showClock) Column(horizontalAlignment = Alignment.End) {
+                            if (settings.showWeatherCard && design != HomeDesign.SPLIT)
+                                HeaderWeather(settings, ar, palette) { widgetConfig = HomeWidget.WEATHER }
+                            if (settings.showClock && design == HomeDesign.CLASSIC) Column(horizontalAlignment = Alignment.End) {
                                 Text(clockText, color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                                 Text(dateText, color = palette.textSecondary, fontSize = 10.sp, maxLines = 1)
                             }
@@ -306,15 +316,62 @@ fun MiraLauncherRoot(
                         when (currentDest) {
                             MiraNavDestination.HOME -> {
                                 val widgets = settings.widgetsEnabled && settings.visibleWidgets.any { it != HomeWidget.WEATHER }
-                                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                    val widgetFraction = settings.widgetWidthPercent / 100f
-                                    if(widgets && settings.widgetSide == WidgetSide.START)
-                                        HomeWidgets(settings,palette,ar,deviceInfo,Modifier.weight(widgetFraction),sportsKey){widgetConfig=it}
-                                    HomeDashboardSection(settings,palette,visibleApps,ar,viewModel,::contextFor,{popup="layout"},
-                                        Modifier.weight(if(widgets) 1f-widgetFraction else 1f),
-                                        homeQuery,{homeQuery=it},allVisibleApps.filter{it.packageName in settings.favoritePackages},moveDraft,{moveDraft=it},::commitMove,{moveDraft=null})
-                                    if(widgets && settings.widgetSide == WidgetSide.END)
-                                        HomeWidgets(settings,palette,ar,deviceInfo,Modifier.weight(widgetFraction),sportsKey){widgetConfig=it}
+                                val homeSettings = settings.forHomeDesign()
+                                val favorites = allVisibleApps.filter { it.packageName in settings.favoritePackages }
+                                val beforeApps: (@Composable () -> Unit)? = when {
+                                    design == HomeDesign.MAIN && widgets -> ({
+                                        HomeDesignWidgetStrip(settings, palette, ar, deviceInfo, sportsKey) { widgetConfig = it }
+                                    })
+                                    design == HomeDesign.TIMELINE && widgets && HomeWidget.PRAYER in settings.visibleWidgets -> ({
+                                        HomeDesignPrayerBar(settings, palette, ar) { widgetConfig = HomeWidget.PRAYER }
+                                    })
+                                    else -> null
+                                }
+                                val afterFavorites: (@Composable () -> Unit)? =
+                                    if (design == HomeDesign.TIMELINE && widgets &&
+                                        settings.visibleWidgets.any { it != HomeWidget.PRAYER && it != HomeWidget.WEATHER }) ({
+                                        HomeDesignWidgetStrip(settings, palette, ar, deviceInfo, sportsKey) { widgetConfig = it }
+                                    }) else null
+                                val dashboard: @Composable (Modifier) -> Unit = { modifier ->
+                                    HomeDashboardSection(homeSettings, palette, visibleApps, ar, viewModel,
+                                        ::contextFor, { popup = "layout" }, modifier, homeQuery, { homeQuery = it },
+                                        favorites, moveDraft, { moveDraft = it }, ::commitMove, { moveDraft = null },
+                                        beforeApps, afterFavorites)
+                                }
+                                when (design) {
+                                    HomeDesign.CLASSIC -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        val widgetFraction = settings.widgetWidthPercent / 100f
+                                        if (widgets && settings.widgetSide == WidgetSide.START)
+                                            HomeWidgets(settings, palette, ar, deviceInfo, Modifier.weight(widgetFraction), sportsKey) { widgetConfig = it }
+                                        dashboard(Modifier.weight(if (widgets) 1f - widgetFraction else 1f))
+                                        if (widgets && settings.widgetSide == WidgetSide.END)
+                                            HomeWidgets(settings, palette, ar, deviceInfo, Modifier.weight(widgetFraction), sportsKey) { widgetConfig = it }
+                                    }
+                                    HomeDesign.SPLIT -> Row(Modifier.fillMaxSize(),
+                                        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        // The reference puts the information panel at the reading start (right in Arabic).
+                                        val showPanel = widgets || settings.showClock || settings.showWeatherCard
+                                        if (showPanel) Column(
+                                            Modifier.weight(.29f).fillMaxHeight()
+                                                .background(palette.surface.copy(alpha = settings.widgetOpacity), RoundedCornerShape(18.dp))
+                                                .padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            HomeDesignClock(settings, palette, clockText, dateText, { widgetConfig = HomeWidget.WEATHER })
+                                            if (widgets) HomeWidgets(settings, palette, ar, deviceInfo,
+                                                Modifier.weight(1f), sportsKey) { widgetConfig = it }
+                                        }
+                                        Column(Modifier.weight(if (showPanel) .71f else 1f),
+                                            verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                                Text(if (ar) "التطبيقات" else "Apps", color = palette.primary,
+                                                    fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.weight(1f))
+                                                TvIconAction(Icons.Default.Shop, if (ar) "المتجر" else "Store", palette,
+                                                    { viewModel.systemActions.openPlayStore() })
+                                            }
+                                            dashboard(Modifier.weight(1f))
+                                        }
+                                    }
+                                    HomeDesign.MAIN, HomeDesign.TIMELINE -> dashboard(Modifier.fillMaxSize())
                                 }
                             }
                             MiraNavDestination.APPS -> AppsManagerSection(settings,palette,searchQuery,{searchQuery=it},
@@ -424,7 +481,9 @@ private fun MoveStatus(draft:InlineMove,ar:Boolean,palette:MiraPalette,onConfirm
 @Composable
 private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:List<InstalledTvApp>,
     ar:Boolean,viewModel:MainViewModel,onOpenContext:(InstalledTvApp,String)->Unit,onLayout:()->Unit,
-    modifier:Modifier=Modifier,query:String,onQueryChange:(String)->Unit,pinnedFavorites:List<InstalledTvApp>,draft:InlineMove?,onDraftChange:(InlineMove)->Unit,onConfirm:()->Unit,onCancel:()->Unit) {
+    modifier:Modifier=Modifier,query:String,onQueryChange:(String)->Unit,pinnedFavorites:List<InstalledTvApp>,
+    draft:InlineMove?,onDraftChange:(InlineMove)->Unit,onConfirm:()->Unit,onCancel:()->Unit,
+    beforeApps:(@Composable () -> Unit)? = null, afterFavorites:(@Composable () -> Unit)? = null) {
     BoxWithConstraints(modifier.fillMaxHeight()) {
         val columns=homeColumns(settings,maxWidth.value)
         val rowLayout=settings.layoutStyle==AppLayoutStyle.HORIZONTAL_ROWS
@@ -446,6 +505,10 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
         val channelViewportHeight=(maxHeight.value*.52f).coerceIn(120f,340f)
         val gap=settings.itemSpacingDp.dp
         val favorites=pinnedFavorites
+        val customDesign = settings.homeDesign != HomeDesign.CLASSIC
+        val scrollFavorites = customDesign && favorites.isNotEmpty() && "favorites" !in settings.hiddenHomeSections
+        val fallbackHero = settings.homeDesign == HomeDesign.TIMELINE && !scrollFavorites &&
+            "apps" !in settings.hiddenHomeSections && apps.isNotEmpty() && draft == null
         val recent=apps.filter{it.lastUsedTime>0}.sortedByDescending{it.lastUsedTime}.take(8)
         val folders=settings.folders.map{folder->folder.id to folder.packageNames.mapNotNull{id->apps.find{it.packageName==id}}}.filter{it.second.isNotEmpty()}
         val sections=scrollingHomeSections(settings)
@@ -455,7 +518,8 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
         // only composes visible cells; scroll to a new position before requesting focus.
         val appStart=sections.takeWhile{it!="apps"}.sumOf { section->
             when(section){"recent"->if(recent.isNotEmpty())1 else 0;"folders"->folders.size;else->0}
-        }+1
+        } + 1 + (if (scrollFavorites) 1 else 0) +
+            (if (beforeApps != null) 1 else 0) + (if (afterFavorites != null) 1 else 0)
         LaunchedEffect(draft?.section,draft?.index,columns){
             if(draft?.section=="apps"&&!rowLayout&&draft.index>=0){
                 val target=appStart+draft.index
@@ -471,12 +535,36 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
                 }
             }else MoveStatus(draft,ar,palette,onConfirm,onCancel)
             // Favorites live outside the vertically scrolling grid; horizontal scrolling and inline moving stay intact.
-            if(favorites.isNotEmpty()&&"favorites" !in settings.hiddenHomeSections){
+            if(!customDesign && favorites.isNotEmpty()&&"favorites" !in settings.hiddenHomeSections){
                 HomeAppRow(if(ar)"التطبيقات المفضلة" else "Favorites",favorites,settings,palette,viewModel,{onOpenContext(it,"favorites")},
                     draft?.takeIf{it.section=="favorites"},onDraftChange,onConfirm)
             }
             LazyVerticalGrid(columns=GridCells.Fixed(columns),state=state,modifier=Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement=Arrangement.spacedBy(gap),verticalArrangement=Arrangement.spacedBy(gap),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)){
+                if (beforeApps != null) item(key = "design-info", span = { GridItemSpan(maxLineSpan) }) {
+                    beforeApps()
+                }
+                if (fallbackHero) item(key = "design-featured", span = { GridItemSpan(maxLineSpan) }) {
+                    HomeAppRow(if (ar) "التطبيقات" else "Apps", apps.take(3),
+                        settings.copy(cardWidthDp = 248f, cardHeightDp = 140f), palette, viewModel,
+                        { onOpenContext(it, "apps") })
+                }
+                if (scrollFavorites) item(key = "design-favorites", span = { GridItemSpan(maxLineSpan) }) {
+                    if (settings.homeDesign == HomeDesign.TIMELINE && draft == null) {
+                        val hero = settings.copy(cardWidthDp = 248f, cardHeightDp = 140f)
+                        HomeAppRow(if (ar) "المفضلة" else "Favorites", favorites.take(3), hero, palette,
+                            viewModel, { onOpenContext(it, "favorites") })
+                        if (favorites.size > 3) HomeAppRow("", favorites.drop(3), settings, palette,
+                            viewModel, { onOpenContext(it, "favorites") })
+                    } else {
+                        HomeAppRow(if (ar) "المفضلة" else "Favorites", favorites, settings, palette, viewModel,
+                            { onOpenContext(it, "favorites") }, draft?.takeIf { it.section == "favorites" },
+                            onDraftChange, onConfirm)
+                    }
+                }
+                if (afterFavorites != null) item(key = "design-extra-widgets", span = { GridItemSpan(maxLineSpan) }) {
+                    afterFavorites()
+                }
                 sections.forEach{section->
                     when(section){
                         "recent"->if(recent.isNotEmpty())item(key="recent",span={GridItemSpan(maxLineSpan)}){

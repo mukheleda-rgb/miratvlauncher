@@ -194,11 +194,18 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                         0 -> {
         item {
             Heading(l("البطاقات والشاشة الرئيسية", "Cards & home"), palette)
+            Text(l("تصميم الشاشة الرئيسية", "Home screen design"), color = palette.textPrimary)
+            HomeDesignPicker(settings.homeDesign, palette, isArabic) { design ->
+                update { it.copy(homeDesign = design) }
+            }
+            Text(l("التصاميم الجديدة لا تغيّر تخطيطك الحالي المحفوظ.",
+                "New designs do not overwrite your saved classic layout."),
+                color = palette.textSecondary, fontSize = 12.sp)
             Text(l("ترتيب التطبيقات","App arrangement"),color=palette.textPrimary)
-            Choices(AppLayoutStyle.available,settings.layoutStyle,{ layoutLabel(it,isArabic) }) { style -> update { it.copy(layoutStyle=style) } }
+            Choices(AppLayoutStyle.available,settings.activeHomeLayout(),{ layoutLabel(it,isArabic) }) { style -> update { it.withActiveHomeLayout(style) } }
             Text(l("شكل التطبيق","Tile appearance"),color=palette.textPrimary)
             Choices(AppTileStyle.entries,settings.appTileStyle,{ tileLabel(it,isArabic) }) { style -> update { it.copy(appTileStyle=style) } }
-            if(settings.layoutStyle==AppLayoutStyle.GRID) NumberControl(l("عدد الأعمدة", "Columns"), settings.gridColumns, 2..7) { n -> update { it.copy(gridColumns = n) } }
+            if(settings.activeHomeLayout()==AppLayoutStyle.GRID) NumberControl(l("عدد الأعمدة", "Columns"), settings.gridColumns, 2..7) { n -> update { it.copy(gridColumns = n) } }
             if(settings.appTileStyle==AppTileStyle.ICON) NumberControl(l("حجم الأيقونة","Icon size"),settings.appIconSizeDp.toInt(),40..140,5){n->update{it.copy(appIconSizeDp=n.toFloat())}}
             else {
                 NumberControl(l("عرض البطاقة","Card width"),settings.cardWidthDp.toInt(),100..300,10){n->update{it.copy(cardWidthDp=n.toFloat())}}
