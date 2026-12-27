@@ -108,6 +108,7 @@ import com.mokhalad.miratvlauncher.overlay.MiraAccessibilityService
 import com.mokhalad.miratvlauncher.overlay.OverlayTab
 import com.mokhalad.miratvlauncher.settings.AppLayoutStyle
 import com.mokhalad.miratvlauncher.settings.AppSortOrder
+import com.mokhalad.miratvlauncher.settings.label
 import com.mokhalad.miratvlauncher.settings.MiraSettings
 import com.mokhalad.miratvlauncher.theme.MiraPalette
 import com.mokhalad.miratvlauncher.theme.MiraThemeEngine
@@ -839,7 +840,7 @@ private fun AppsManagerSection(settings:MiraSettings,palette:MiraPalette,query:S
                     Button(onClick=onToggleHidden){Text(if(includeHidden)l("إخفاء المخفية","Hide hidden")else l("إظهار المخفية","Show hidden"))}
                 }
                 LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    items(AppSortOrder.entries){order->Button(onClick={viewModel.updateSettings{it.copy(sortOrder=order)}}){Text((if(settings.sortOrder==order)"✓ " else "")+order.name.lowercase().replace('_',' '))}}
+                    items(AppSortOrder.entries){order->Button(onClick={viewModel.updateSettings{it.copy(sortOrder=order)}}){Text((if(settings.sortOrder==order)"✓ " else "")+order.label(isArabic))}}
                     items(AppLayoutStyle.available){style->Button(onClick={viewModel.updateSettings{it.copy(layoutStyle=style)}}){Text((if(settings.layoutStyle==style)"✓ " else "")+layoutLabel(style,isArabic))}}
                     items(AppTileStyle.entries){style->Button(onClick={viewModel.updateSettings{it.copy(appTileStyle=style)}}){Text((if(settings.appTileStyle==style)"✓ " else "")+tileLabel(style,isArabic))}}
                 }

@@ -63,7 +63,7 @@ enum class AppLayoutStyle {
 
 @Serializable
 enum class AppSortOrder {
-    MANUAL, NAME, INSTALL_DATE, RECENT_USAGE
+    MANUAL, NAME, INSTALL_DATE, RECENT_USAGE, SIZE
 }
 
 @Serializable
@@ -404,3 +404,12 @@ fun MiraSettings.homeBrandCaption(): String = listOfNotNull(
     "MIRA TV".takeIf { showMiraTitle },
     "by MOKHALAD".takeIf { showBrandSignature }
 ).joinToString(" · ")
+
+
+fun AppSortOrder.label(ar: Boolean): String = when (this) {
+    AppSortOrder.MANUAL -> if (ar) "يدوي" else "Manual"
+    AppSortOrder.NAME -> if (ar) "الاسم" else "Name"
+    AppSortOrder.INSTALL_DATE -> if (ar) "تاريخ التثبيت" else "Install date"
+    AppSortOrder.SIZE -> if (ar) "الحجم (الأكبر أولاً)" else "Size (largest first)"
+    AppSortOrder.RECENT_USAGE -> if (ar) "آخر استخدام" else "Recently used"
+}

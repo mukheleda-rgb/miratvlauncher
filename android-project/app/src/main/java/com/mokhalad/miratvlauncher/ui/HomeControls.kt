@@ -193,6 +193,14 @@ fun LayoutChooser(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vie
                 if (settings.activeHomeLayout() == style) Icon(Icons.Default.Check, null)
             }
         }
+        Text(if (ar) "فرز التطبيقات حسب" else "Sort apps by", color = palette.primary)
+        AppSortOrder.entries.forEach { order ->
+            Button(onClick = { viewModel.updateSettings { it.copy(sortOrder = order) } },
+                modifier = Modifier.fillMaxWidth()) {
+                Text(order.label(ar), modifier = Modifier.weight(1f))
+                if (settings.sortOrder == order) Icon(Icons.Default.Check, null)
+            }
+        }
         Text(if(ar)"شكل أيقونة التطبيق" else "Tile appearance",color=palette.primary)
         AppTileStyle.entries.forEach{style->
             Button(onClick={viewModel.updateSettings{it.copy(appTileStyle=style)}},modifier=Modifier.fillMaxWidth()){

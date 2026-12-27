@@ -134,29 +134,7 @@ class AppRepository(private val context: Context) {
         settings: MiraSettings,
         query: String,
         includeHidden: Boolean = false
-    ): List<InstalledTvApp> {
-        val normalized = query.trim().lowercase()
-        val filtered = apps.filter { app ->
-            val visible = includeHidden || app.packageName !in settings.hiddenPackages
-            val matches = normalized.isEmpty() ||
-                app.label.lowercase().contains(normalized) ||
-                app.packageName.lowercase().contains(normalized)
-            visible && matches
-        }
-
-        return when (settings.sortOrder) {
-            AppSortOrder.NAME -> filtered.sortedBy { it.label.lowercase() }
-            AppSortOrder.INSTALL_DATE -> filtered.sortedByDescending { it.firstInstallTime }
-            AppSortOrder.RECENT_USAGE -> filtered.sortedByDescending { it.lastUsedTime }
-            AppSortOrder.MANUAL -> {
-                val orderIndex = settings.manualAppOrder.withIndex().associate { it.value to it.index }
-                filtered.sortedWith(
-                    compareBy<InstalledTvApp> { orderIndex[it.packageName] ?: Int.MAX_VALUE }
-                        .thenBy { it.label.lowercase() }
-                )
-            }
-        }
-    }
+    ): List<InstalledTvApp> = sortInstalledApps(apps, settings, query, includeHidden)
 
     private fun queryPackagesForCategory(category: String): Set<String> {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(category)
@@ -180,4 +158,32 @@ class AppRepository(private val context: Context) {
                 ?: emptyMap()
         }.getOrDefault(emptyMap())
     }
+}
+
+
+/** Uses locally available package metadata and the existing manual/usage history. */
+internal fun sortInstalledApps(
+    apps: List<InstalledTvApp>,
+    settings: MiraSettings,
+    query: String = "",
+    includeHidden: Boolean = false
+): List<InstalledTvApp> {
+    val normalized = query.trim().lowercase()
+    val filtered = apps.filter { app ->
+        (includeHidden || app.packageName !in settings.hiddenPackages) &&
+            (normalized.isEmpty() || app.label.lowercase().contains(normalized) ||
+                app.packageName.lowercase().contains(normalized))
+    }
+    val name = compareBy<InstalledTvApp> { it.label.lowercase() }.thenBy { it.packageName }
+    val comparator = when (settings.sortOrder) {
+        AppSortOrder.NAME -> name
+        AppSortOrder.INSTALL_DATE -> compareByDescending<InstalledTvApp> { it.firstInstallTime }.then(name)
+        AppSortOrder.SIZE -> compareByDescending<InstalledTvApp> { it.estimatedApkSizeBytes }.then(name)
+        AppSortOrder.RECENT_USAGE -> compareByDescending<InstalledTvApp> { it.lastUsedTime }.then(name)
+        AppSortOrder.MANUAL -> {
+            val orderIndex = settings.manualAppOrder.withIndex().associate { it.value to it.index }
+            compareBy<InstalledTvApp> { orderIndex[it.packageName] ?: Int.MAX_VALUE }.then(name)
+        }
+    }
+    return filtered.sortedWith(comparator)
 }

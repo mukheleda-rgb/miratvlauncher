@@ -238,6 +238,12 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
             }
             Text(l("ترتيب التطبيقات","App arrangement"),color=palette.textPrimary)
             Choices(AppLayoutStyle.available,settings.activeHomeLayout(),{ layoutLabel(it,isArabic) }) { style -> update { it.withActiveHomeLayout(style) } }
+            Text(l("فرز التطبيقات حسب", "Sort apps by"), color = palette.textPrimary)
+            Choices(AppSortOrder.entries, settings.sortOrder, { it.label(isArabic) }) { order ->
+                update { it.copy(sortOrder = order) }
+            }
+            Text(l("الحجم بحسب ملفات التطبيق المثبتة دون بياناته والكاش.",
+                "Size uses installed APK files, excluding data and cache."), color = palette.textSecondary, fontSize = 11.sp)
             Text(l("شكل التطبيق","Tile appearance"),color=palette.textPrimary)
             Choices(AppTileStyle.entries,settings.appTileStyle,{ tileLabel(it,isArabic) }) { style -> update { it.copy(appTileStyle=style) } }
             if(settings.activeHomeLayout()==AppLayoutStyle.GRID) NumberControl(l("عدد الأعمدة", "Columns"), settings.gridColumns, 2..7) { n -> update { it.copy(gridColumns = n) } }
