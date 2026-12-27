@@ -75,8 +75,9 @@ private fun JSONObject.clean(key: String): String = optString(key).takeUnless { 
 private fun cleanHtml(text: String) = Html.fromHtml(text, Html.FROM_HTML_MODE_LEGACY).toString().trim().take(240)
 internal data class WallpaperCandidate(val url: String, val title: String, val creator: String, val license: String, val page: String, val assetManifest: Boolean = false)
 
-class OnlineWallpaperRepository(private val context: Context) {
-    private val folder = File(context.filesDir, "online-wallpapers")
+class OnlineWallpaperRepository(private val context: Context, screensaver: Boolean = false) {
+    private val namespace = if (screensaver) "screensaver-online-wallpapers" else "online-wallpapers"
+    private val folder = File(context.filesDir, namespace)
     fun file(asset: OnlineWallpaper?): File? {
         val name = asset?.fileName ?: return null
         if (!name.matches(Regex("wall_[0-9a-f-]+\\.jpg"))) return null
@@ -160,7 +161,7 @@ class OnlineWallpaperRepository(private val context: Context) {
         folder.listFiles()?.filter { it.name.startsWith("wall_") && it.name !in keep && System.currentTimeMillis() - it.lastModified() > 60_000 }?.forEach { it.delete() }
     }
     private fun stockMetadata(source: WallpaperSource, ttl:Long=24*60*60_000L, load: ()->JSONObject): JSONObject {
-        val cache=File(context.cacheDir,"wallpaper_${source.name}.json")
+        val cache=File(context.cacheDir,"${if (namespace == "online-wallpapers") "wallpaper" else "screensaver_wallpaper"}_${source.name}.json")
         if(cache.isFile && System.currentTimeMillis()-cache.lastModified()<ttl) {
             runCatching { JSONObject(cache.readText()) }.getOrNull()?.let { return it }
         }

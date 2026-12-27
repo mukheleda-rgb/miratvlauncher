@@ -68,3 +68,14 @@ restart, and confirm that clearing screensaver photos leaves home untouched.
   Start a media app exposing a media session, return Home, and check play/pause and previous/next
   only when supported. Revoke access and verify a permission prompt rather than a crash.
 - Confirm D-pad navigation in Arabic and English across pinned rows, app grid and footer.
+
+## 1.7.4 independent screensaver sources
+
+- Set Home to Bing and screensaver to NASA EPIC. Fetch a saver photo and preview;
+  Home retains its original source, image and interval. Change Home again and repeat.
+- Choose a different direct saver provider (all 11 Home providers are available) and
+  verify its gallery and refresh interval are independent. Cached images remain available offline.
+- Choose Google Photos, pick a few images using the available system picker, then
+  preview. No Home images or settings should be overwritten. Switch back to Local & saved.
+- With one cached image, "Photos + effects" alternates with effects; no image falls
+  back to animation. Test both the in-app saver and Android Dream on a supported TV.

@@ -19,6 +19,7 @@ import com.mokhalad.miratvlauncher.device.DeviceInfoSnapshot
 import com.mokhalad.miratvlauncher.device.StorageAnalyzer
 import com.mokhalad.miratvlauncher.device.StorageSummary
 import com.mokhalad.miratvlauncher.data.OnlineWallpaperRepository
+import com.mokhalad.miratvlauncher.data.ScreensaverWallpaperController
 import com.mokhalad.miratvlauncher.data.displayName
 import com.mokhalad.miratvlauncher.data.supportsAutomatic
 import com.mokhalad.miratvlauncher.settings.nextRotationIndex
@@ -201,6 +202,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } finally { _wallpaperLoading.value = false }
         }
         return wallpaperJob
+    }
+
+    private val _screensaverWallpaperLoading = MutableStateFlow(false)
+    val screensaverWallpaperLoading = _screensaverWallpaperLoading.asStateFlow()
+    private var screensaverWallpaperJob: Job? = null
+
+    fun selectScreensaverSource(source: WallpaperSource?) {
+        if (screensaverWallpaperJob?.isActive == true) return
+        screensaverWallpaperJob = viewModelScope.launch {
+            settingsRepository.update { it.copy(screensaverWallpaperSource = source) }
+            if (source?.supportsAutomatic() == true) loadScreensaverWallpaper(force = false)
+        }
+    }
+
+    fun nextScreensaverWallpaper() {
+        if (screensaverWallpaperJob?.isActive == true) return
+        screensaverWallpaperJob = viewModelScope.launch { loadScreensaverWallpaper(force = true) }
+    }
+
+    private suspend fun loadScreensaverWallpaper(force: Boolean) {
+        _screensaverWallpaperLoading.value = true
+        try {
+            val ok = ScreensaverWallpaperController.refresh(getApplication<Application>(), settingsRepository, force)
+            _statusMessage.value = if (ok) null else if (settings.value.languageCode == "ar")
+                "تعذر جلب صورة شاشة التوقف؛ أعد المحاولة لاحقاً."
+            else "Could not load a screensaver image. Retry later."
+        } finally { _screensaverWallpaperLoading.value = false }
+    }
+
+    fun importScreensaverGooglePhotos(uris: List<android.net.Uri>) {
+        if (uris.isEmpty() || screensaverWallpaperJob?.isActive == true) return
+        screensaverWallpaperJob = viewModelScope.launch {
+            _screensaverWallpaperLoading.value = true
+            try {
+                val count = ScreensaverWallpaperController.importGoogle(
+                    getApplication<Application>(), settingsRepository, uris)
+                val ar = settings.value.languageCode == "ar"
+                _statusMessage.value = if (count > 0) {
+                    if (ar) "تم حفظ $count صور لشاشة التوقف فقط." else "Saved $count photos for screensaver only."
+                } else {
+                    if (ar) "تعذر استيراد الصور." else "Could not import photos."
+                }
+            } finally { _screensaverWallpaperLoading.value = false }
+        }
     }
 
     fun importProviderImage(uri: android.net.Uri, source: WallpaperSource) {

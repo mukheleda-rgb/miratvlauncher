@@ -78,6 +78,11 @@ import com.mokhalad.miratvlauncher.data.DashboardFeeds
 import com.mokhalad.miratvlauncher.data.Fixture
 import com.mokhalad.miratvlauncher.data.NewsHeadline
 import com.mokhalad.miratvlauncher.data.OnlineWallpaperRepository
+import com.mokhalad.miratvlauncher.data.ScreensaverWallpaperController
+import com.mokhalad.miratvlauncher.data.displayName
+import com.mokhalad.miratvlauncher.data.supportsAutomatic
+import com.mokhalad.miratvlauncher.settings.SettingsRepository
+import com.mokhalad.miratvlauncher.settings.screensaverProviderAssets
 import com.mokhalad.miratvlauncher.data.PrayerSchedule
 import com.mokhalad.miratvlauncher.data.WeatherSnapshot
 import com.mokhalad.miratvlauncher.data.prayerCountdown
@@ -88,7 +93,6 @@ import com.mokhalad.miratvlauncher.settings.ScreensaverMode
 import com.mokhalad.miratvlauncher.theme.MiraPalette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import java.io.File
 import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.time.ZonedDateTime
@@ -99,6 +103,8 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
+
+private data class SaverPhoto(val model: Any, val credit: String = "")
 
 @Composable
 fun MiraScreensaver(
@@ -112,6 +118,18 @@ fun MiraScreensaver(
     val focus = remember { FocusRequester() }
     val interaction = remember { MutableInteractionSource() }
     val onlineRepo = remember(context) { OnlineWallpaperRepository(context) }
+    val providerRepo = remember(context) { OnlineWallpaperRepository(context, screensaver = true) }
+    val settingsRepo = remember(context) { SettingsRepository(context.applicationContext) }
+    LaunchedEffect(settings.screensaverWallpaperSource, settings.screensaverOnlineIntervalMinutes,
+        settings.screensaverMode) {
+        if (settings.screensaverMode == ScreensaverMode.EFFECTS ||
+            settings.screensaverWallpaperSource?.supportsAutomatic() != true) return@LaunchedEffect
+        while (true) {
+            ScreensaverWallpaperController.refresh(context.applicationContext, settingsRepo, force = false)
+            if (settings.screensaverOnlineIntervalMinutes == 0) return@LaunchedEffect
+            delay(60_000L) // Bounded network checks and retry, not one request per slide.
+        }
+    }
 
     BackHandler { onDismiss() }
     LaunchedEffect(Unit) {
@@ -119,18 +137,29 @@ fun MiraScreensaver(
         runCatching { focus.requestFocus() }
     }
 
-    val photoSources = remember(settings.screensaverSavedWallpapers, settings.screensaverPhotoUris) {
-        buildList<Any> {
-            settings.screensaverSavedWallpapers.forEach { asset ->
-                onlineRepo.file(asset)?.let { file ->
-                    if (none { it is File && it.absolutePath == file.absolutePath }) add(file)
+    val photoSources = remember(settings.screensaverSavedWallpapers, settings.screensaverPhotoUris,
+        settings.screensaverWallpaperSource, settings.screensaverOnlineWallpapers, settings.screensaverGoogleWallpapers) {
+        buildList<SaverPhoto> {
+            if (settings.screensaverWallpaperSource == null) {
+                settings.screensaverSavedWallpapers.forEach { asset ->
+                    onlineRepo.file(asset)?.let { file ->
+                        add(SaverPhoto(file, listOf(asset.creator, asset.license, asset.source.displayName())
+                            .filter { it.isNotBlank() }.joinToString(" · ")))
+                    }
+                }
+                settings.screensaverPhotoUris.forEach { raw ->
+                    runCatching { Uri.parse(raw).takeIf { it.scheme == "content" } }
+                        .getOrNull()?.let { add(SaverPhoto(it)) }
+                }
+            } else {
+                settings.screensaverProviderAssets().forEach { asset ->
+                    providerRepo.file(asset)?.let { file ->
+                        add(SaverPhoto(file, listOf(asset.creator, asset.license, asset.source.displayName())
+                            .filter { it.isNotBlank() }.joinToString(" · ")))
+                    }
                 }
             }
-            settings.screensaverPhotoUris.forEach { raw ->
-                runCatching { Uri.parse(raw).takeIf { it.scheme == "content" } }
-                    .getOrNull()?.let { uri -> if (none { it == uri }) add(uri) }
-            }
-        }
+        }.distinctBy { it.model }
     }
 
     val intervalMs = settings.screensaverPhotoIntervalSec.coerceIn(5, 120) * 1000L
@@ -140,6 +169,7 @@ fun MiraScreensaver(
     LaunchedEffect(settings.screensaverMode, photoSources, intervalMs) {
         slideIndex = 0
         showEffectCycle = settings.screensaverMode == ScreensaverMode.EFFECTS || photoSources.isEmpty()
+        var photoTurns = 0
         while (true) {
             delay(intervalMs)
             when (settings.screensaverMode) {
@@ -154,10 +184,12 @@ fun MiraScreensaver(
                     } else {
                         if (showEffectCycle) {
                             showEffectCycle = false
+                            photoTurns = 0
                             slideIndex = (slideIndex + 1) % photoSources.size
                         } else {
-                            // Show a couple of photos then drift into an animated effect.
-                            if ((slideIndex + 1) % 3 == 0) {
+                            // Count intervals, not index, so even a single image alternates with effects.
+                            photoTurns++
+                            if (photoTurns >= 2) {
                                 showEffectCycle = true
                             } else {
                                 slideIndex = (slideIndex + 1) % photoSources.size
@@ -309,17 +341,16 @@ fun MiraScreensaver(
         val newsBarHeight = if (settings.screensaverShowNews && news.isNotEmpty()) 44.dp else 0.dp
 
         val showPhotos = settings.screensaverMode != ScreensaverMode.EFFECTS && photoSources.isNotEmpty() && !showEffectCycle
-        Crossfade(
-            targetState = if (showPhotos) "photo-$slideIndex" else "effect-${settings.screensaverEffect.name}",
-            animationSpec = tween(1400),
-            label = "screensaver-bg"
-        ) { key ->
-            if (key.startsWith("photo-")) {
-                val idx = key.removePrefix("photo-").toIntOrNull()?.coerceIn(0, photoSources.lastIndex) ?: 0
-                ScreensaverPhotoFrame(photoSources[idx], intervalMs)
-            } else {
-                ScreensaverEffectCanvas(settings.screensaverEffect, palette)
-            }
+        val activePhoto = if (showPhotos) photoSources.getOrNull(slideIndex) else null
+        Crossfade(targetState = activePhoto, animationSpec = tween(1400), label = "screensaver-bg") { photo ->
+            if (photo != null) ScreensaverPhotoFrame(photo.model, intervalMs)
+            else ScreensaverEffectCanvas(settings.screensaverEffect, palette)
+        }
+        if (activePhoto != null && activePhoto.credit.isNotBlank()) {
+            Text(activePhoto.credit, color = Color.White, fontSize = 10.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.TopStart)
+                    .padding(12.dp).background(Color.Black.copy(alpha = .55f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp))
         }
 
         // Gradient readability scrim concentrated near the bottom edge for clock, prayer, matches, and news ticker.

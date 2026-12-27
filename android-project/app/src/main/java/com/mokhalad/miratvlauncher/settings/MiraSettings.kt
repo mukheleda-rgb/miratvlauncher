@@ -220,6 +220,11 @@ data class MiraSettings(
     val screensaverMode: ScreensaverMode = ScreensaverMode.BOTH,
     val screensaverPhotoUris: List<String> = emptyList(),
     val screensaverSavedWallpapers: List<OnlineWallpaper> = emptyList(),
+    // Null retains the explicitly selected local/saved gallery. Providers are independent of Home.
+    val screensaverWallpaperSource: WallpaperSource? = null,
+    val screensaverOnlineIntervalMinutes: Int = 5,
+    val screensaverOnlineWallpapers: List<OnlineWallpaper> = emptyList(),
+    val screensaverGoogleWallpapers: List<OnlineWallpaper> = emptyList(),
     val screensaverEffect: ScreensaverEffect = ScreensaverEffect.AURORA,
     val screensaverPhotoIntervalSec: Int = 12,
     val screensaverShowClock: Boolean = true,
@@ -276,6 +281,16 @@ fun MiraSettings.sanitized(): MiraSettings {
             screensaverSavedWallpapers + listOfNotNull(onlineWallpaper) + savedOnlineWallpapers
             else screensaverSavedWallpapers)
             .filter { it.fileName.matches(Regex("wall_[0-9a-f-]+\\.jpg")) }
+            .distinctBy { it.fileName }.take(20),
+        screensaverWallpaperSource = screensaverWallpaperSource?.takeIf {
+            it in WallpaperSource.direct || it == WallpaperSource.GOOGLE_PHOTOS
+        },
+        screensaverOnlineIntervalMinutes = screensaverOnlineIntervalMinutes.coerceIn(0, 1440),
+        screensaverOnlineWallpapers = screensaverOnlineWallpapers
+            .filter { it.source in WallpaperSource.direct && validScreensaverFile(it) }
+            .distinctBy { it.fileName }.take(8),
+        screensaverGoogleWallpapers = screensaverGoogleWallpapers
+            .filter { it.source == WallpaperSource.GOOGLE_PHOTOS && validScreensaverFile(it) }
             .distinctBy { it.fileName }.take(20),
         layoutStyle = if(layoutStyle == AppLayoutStyle.CARDS) AppLayoutStyle.GRID else layoutStyle,
         homeDesignLayouts = homeDesignLayouts.filterKeys { it != HomeDesign.CLASSIC }
@@ -367,3 +382,17 @@ fun MiraSettings.showsRecentHomeApps(): Boolean = "recent" !in hiddenHomeSection
 
 fun MiraSettings.withRecentHomeAppsVisible(visible: Boolean): MiraSettings =
     copy(hiddenHomeSections = if (visible) hiddenHomeSections - "recent" else hiddenHomeSections + "recent")
+
+
+private fun validScreensaverFile(asset: OnlineWallpaper): Boolean =
+    asset.fileName.matches(Regex("wall_[0-9a-f-]+\\.jpg"))
+
+/** Only explicitly selected provider photos are displayed; home never enters this list. */
+fun MiraSettings.screensaverProviderAssets(): List<OnlineWallpaper> = when (screensaverWallpaperSource) {
+    null -> emptyList()
+    WallpaperSource.GOOGLE_PHOTOS -> screensaverGoogleWallpapers
+    else -> screensaverOnlineWallpapers.filter { it.source == screensaverWallpaperSource }
+}
+
+fun MiraSettings.screensaverProviderFiles(): Set<String> =
+    (screensaverOnlineWallpapers + screensaverGoogleWallpapers).map { it.fileName }.toSet()
