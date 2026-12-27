@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import com.mokhalad.miratvlauncher.settings.HomeWidget
+import com.mokhalad.miratvlauncher.settings.homeBrandCaption
 import com.mokhalad.miratvlauncher.settings.showsRecentHomeApps
 import com.mokhalad.miratvlauncher.settings.HomeDesign
 import com.mokhalad.miratvlauncher.settings.resolvedHomeClockSize
@@ -264,9 +265,12 @@ fun MiraLauncherRoot(
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
                             if (design in setOf(HomeDesign.MAIN, HomeDesign.TIMELINE, HomeDesign.HERO)) {
                                 HomeDesignClock(settings, palette, clockText, dateText, { widgetConfig = HomeWidget.WEATHER })
-                                if (settings.showBrandSignature) Text("MIRA TV · by MOKHALAD", color = palette.textSecondary, fontSize = 10.sp)
+                                settings.homeBrandCaption().takeIf { it.isNotEmpty() }?.let { caption ->
+                                    Text(caption, color = palette.textSecondary, fontSize = 10.sp)
+                                }
                             } else {
-                                MiraTitle(settings, palette)
+                                if (currentDest != MiraNavDestination.HOME || settings.showMiraTitle)
+                                    MiraTitle(settings, palette)
                                 if (settings.showBrandSignature) Text("by MOKHALAD", color = palette.textSecondary, fontSize = 10.sp)
                             }
                         }

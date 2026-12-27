@@ -523,6 +523,9 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
         }
         item {
             Heading(l("العنوان والخطوط", "Brand & fonts"), palette)
+            Toggle(l("عرض اسم MIRA TV في الرئيسية", "Show MIRA TV name on Home"), settings.showMiraTitle) {
+                update { it.copy(showMiraTitle = !it.showMiraTitle) }
+            }
             Toggle(l("توقيع by MOKHALAD", "Brand signature"), settings.showBrandSignature) { update { s -> s.copy(showBrandSignature = !s.showBrandSignature) } }
             Choices(TitleEffect.entries, settings.titleEffect, { it.name }) { effect -> update { it.copy(titleEffect = effect) } }
             NumberControl(l("حجم العنوان", "Title size"), settings.titleFontSizeSp.toInt(), 24..52, 2) { n -> update { it.copy(titleFontSizeSp = n.toFloat()) } }

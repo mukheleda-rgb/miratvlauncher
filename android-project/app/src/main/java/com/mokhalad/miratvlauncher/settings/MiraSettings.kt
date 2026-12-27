@@ -128,6 +128,7 @@ data class MiraSettings(
     val themeId: MiraThemeId = MiraThemeId.OCEAN_BLUE,
     val appearanceMode: AppearanceMode = AppearanceMode.DARK,
     val showBrandSignature: Boolean = true,
+    val showMiraTitle: Boolean = true,
     val titleEffect: TitleEffect = TitleEffect.GRADIENT_FLOW,
     val titleFontSizeSp: Float = 38f,
     val bodyFontScale: Float = 1.0f,
@@ -396,3 +397,10 @@ fun MiraSettings.screensaverProviderAssets(): List<OnlineWallpaper> = when (scre
 
 fun MiraSettings.screensaverProviderFiles(): Set<String> =
     (screensaverOnlineWallpapers + screensaverGoogleWallpapers).map { it.fileName }.toSet()
+
+
+/** Compact clock layouts display title and signature independently. */
+fun MiraSettings.homeBrandCaption(): String = listOfNotNull(
+    "MIRA TV".takeIf { showMiraTitle },
+    "by MOKHALAD".takeIf { showBrandSignature }
+).joinToString(" · ")
