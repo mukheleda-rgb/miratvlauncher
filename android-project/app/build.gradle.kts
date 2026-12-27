@@ -13,8 +13,8 @@ android {
         applicationId = "com.mokhalad.miratvlauncher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 19
-        versionName = "1.7.2"
+        versionCode = 20
+        versionName = "1.7.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("en", "ar")

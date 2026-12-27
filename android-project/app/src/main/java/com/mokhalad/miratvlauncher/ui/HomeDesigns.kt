@@ -208,6 +208,11 @@ internal fun pinnedWidgetHeightDp(available: Float, requested: Int, design: Home
     return minOf(requested, (available * fraction).toInt().coerceAtLeast(68))
 }
 
+/** Zen centers the entire group when it fits; LazyRow scrolls normally on overflow. */
+internal fun homeWidgetArrangement(design: HomeDesign): Arrangement.Horizontal =
+    if (design == HomeDesign.ZEN) Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+    else Arrangement.spacedBy(10.dp)
+
 @Composable
 internal fun HomeDesignWidgetStrip(
     settings: MiraSettings, palette: MiraPalette, ar: Boolean, info: DeviceInfoSnapshot,
@@ -221,7 +226,7 @@ internal fun HomeDesignWidgetStrip(
     if (widgets.isEmpty() && !weather) return
     LazyRow(
         Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = homeWidgetArrangement(settings.homeDesign)
     ) {
         if (weather) item(key = "weather") {
             CompactWidgetCard(settings, palette, heightDp) {
