@@ -27,6 +27,32 @@ data class InstalledTvApp(
 
 class AppRepository(private val context: Context) {
     private val pm: PackageManager = context.packageManager
+    private val launchHistory = context.getSharedPreferences("mira_launch_history", Context.MODE_PRIVATE)
+
+    private fun recordLaunch(packageName: String) {
+        val previous = launchHistory.all.mapNotNull { (key, value) ->
+            (value as? Long)?.let { key to it }
+        }.toMap()
+        val kept = (previous + (packageName to System.currentTimeMillis())).entries
+            .sortedByDescending { it.value }.take(32)
+        launchHistory.edit().clear().also { edit ->
+            kept.forEach { edit.putLong(it.key, it.value) }
+        }.apply()
+    }
+
+    suspend fun refreshRecentUsage(apps: List<InstalledTvApp>, hasUsageStatsPermission: Boolean) =
+        withContext(Dispatchers.IO) {
+            val usage = recentUsage(hasUsageStatsPermission)
+            apps.map { it.copy(lastUsedTime = usage[it.packageName] ?: 0L) }
+        }
+
+    private fun recentUsage(hasUsageStatsPermission: Boolean): Map<String, Long> {
+        val system = if (hasUsageStatsPermission) queryRecentUsageMap() else emptyMap()
+        val local = launchHistory.all.mapNotNull { (key, value) ->
+            (value as? Long)?.let { key to it }
+        }.toMap()
+        return (system.keys + local.keys).associateWith { maxOf(system[it] ?: 0L, local[it] ?: 0L) }
+    }
 
     // Memory-bounded LRU caches tailored for low-RAM TV hardware (MiTV_MZTU0).
     private val iconCache = LruCache<String, Drawable>(48)
@@ -40,7 +66,7 @@ class AppRepository(private val context: Context) {
                 .filter { it != context.packageName }
                 .distinct()
 
-            val usageMap = if (hasUsageStatsPermission) queryRecentUsageMap() else emptyMap()
+            val usageMap = recentUsage(hasUsageStatsPermission)
 
             allPackages.mapNotNull { pkg ->
                 runCatching {
@@ -98,6 +124,7 @@ class AppRepository(private val context: Context) {
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching {
             context.startActivity(launchIntent)
+            recordLaunch(packageName)
             true
         }.getOrDefault(false)
     }

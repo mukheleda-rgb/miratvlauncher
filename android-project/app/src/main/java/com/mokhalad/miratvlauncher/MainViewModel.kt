@@ -131,6 +131,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _capabilities.value = caps
         _deviceInfo.value = deviceInfoProvider.capture()
         if (usageChanged) refreshAll()
+        else viewModelScope.launch {
+            val previous = _apps.value
+            val refreshed = appRepository.refreshRecentUsage(previous, caps.hasUsageStatsPermission)
+            if (_apps.value === previous) _apps.value = refreshed
+        }
     }
     fun customizeInput(id: String, label: String, hidden: Boolean) {
         viewModelScope.launch {

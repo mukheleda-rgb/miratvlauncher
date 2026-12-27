@@ -47,6 +47,7 @@ fun widgetLabel(id: HomeWidget, ar: Boolean): String = when (id) {
     HomeWidget.WEATHER -> if (ar) "الطقس" else "Weather"
     HomeWidget.DEVICE -> if (ar) "حالة التلفاز" else "TV status"
     HomeWidget.DATE -> if (ar) "التاريخ" else "Date"
+    HomeWidget.MEDIA -> if (ar) "التحكم بالوسائط" else "Media controls"
 }
 private fun widgetIcon(id: HomeWidget): ImageVector = when (id) {
     HomeWidget.MATCHES -> Icons.Default.SportsSoccer
@@ -55,6 +56,7 @@ private fun widgetIcon(id: HomeWidget): ImageVector = when (id) {
     HomeWidget.WEATHER -> Icons.Default.WbSunny
     HomeWidget.DEVICE -> Icons.Default.Tv
     HomeWidget.DATE -> Icons.Default.CalendarToday
+    HomeWidget.MEDIA -> Icons.Default.PlayCircle
 }
 
 private data class FeedState<T>(val value: T? = null, val loading: Boolean = true, val error: Boolean = false, val updatedAt: Long = 0L)
@@ -100,6 +102,7 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
                     HomeWidget.PRAYER -> PrayerWidget(settings, today, ar, palette)
                     HomeWidget.NEWS -> NewsWidget(settings, ar, palette)
                     HomeWidget.WEATHER -> Unit
+                    HomeWidget.MEDIA -> MediaPlaybackWidget(palette, ar, showArtwork = true)
                     HomeWidget.DEVICE -> {
                         Text(if (ar) "المساحة المتاحة" else "Free storage", color = palette.textSecondary, fontSize = 12.sp)
                         Text("${ByteFormatter.format(info.storageAvailableBytes)} / ${ByteFormatter.format(info.storageTotalBytes)}", color = palette.textPrimary, fontSize = 15.sp)
@@ -249,6 +252,8 @@ fun WidgetSettingsPanel(id: HomeWidget, settings: MiraSettings, palette: MiraPal
         }
     }
     FloatingMenu(widgetLabel(id,ar),palette,ar,onDismiss) {
+        if (id == HomeWidget.MEDIA) MediaAccessSettings(palette, ar)
+
         if (id == HomeWidget.MATCHES) {
             Text(l("الفرق المختارة", "Selected teams") + " (${settings.favoriteTeams.size})", color = palette.primary)
             settings.favoriteTeams.forEach { team ->
@@ -354,6 +359,7 @@ internal fun DesignWidgetBody(
             fontSize = 16.sp, color = palette.textPrimary
         )
         HomeWidget.WEATHER -> Unit
+        HomeWidget.MEDIA -> MediaPlaybackWidget(palette, ar, showArtwork = true)
     }
 }
 

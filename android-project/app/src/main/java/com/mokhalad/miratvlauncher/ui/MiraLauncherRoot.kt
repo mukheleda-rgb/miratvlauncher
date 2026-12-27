@@ -332,33 +332,30 @@ fun MiraLauncherRoot(
                                 val widgets = settings.widgetsEnabled && settings.visibleWidgets.any { it != HomeWidget.WEATHER }
                                 val homeSettings = settings.forHomeDesign()
                                 val favorites = allVisibleApps.filter { it.packageName in settings.favoritePackages }
-                                val beforeApps: (@Composable () -> Unit)? = when {
-                                    design == HomeDesign.MAIN && widgets -> ({
-                                        HomeDesignWidgetStrip(settings, palette, ar, deviceInfo, sportsKey) { widgetConfig = it }
+                                val beforeApps: (@Composable (Int) -> Unit)? = when (design) {
+                                    HomeDesign.MAIN, HomeDesign.TIMELINE -> if (widgets) ({ height ->
+                                        HomeDesignWidgetStrip(settings, palette, ar, deviceInfo, sportsKey,
+                                            heightDp = height) { widgetConfig = it }
+                                    }) else null
+                                    HomeDesign.ZEN -> ({ height ->
+                                        ZenIntro(settings, palette, ar, clockText, dateText,
+                                            deviceInfo, sportsKey, height) { widgetConfig = it }
                                     })
-                                    design == HomeDesign.TIMELINE && widgets && HomeWidget.PRAYER in settings.visibleWidgets -> ({
-                                        HomeDesignPrayerBar(settings, palette, ar) { widgetConfig = HomeWidget.PRAYER }
-                                    })
-                                    design == HomeDesign.ZEN -> ({
-                                        ZenIntro(settings, palette, ar, clockText, dateText) { widgetConfig = it }
-                                    })
-                                    design == HomeDesign.BENTO -> ({
-                                        BentoIntro(settings, palette, ar, clockText, dateText, deviceInfo, sportsKey) { widgetConfig = it }
+                                    HomeDesign.BENTO -> ({ height ->
+                                        BentoIntro(settings, palette, ar, clockText, dateText,
+                                            deviceInfo, sportsKey, height) { widgetConfig = it }
                                     })
                                     else -> null
                                 }
                                 val afterFavorites: (@Composable () -> Unit)? =
-                                    if (design in setOf(HomeDesign.TIMELINE, HomeDesign.ZEN, HomeDesign.HERO, HomeDesign.BENTO) && widgets &&
-                                        settings.visibleWidgets.any { it != HomeWidget.WEATHER &&
-                                            !(it == HomeWidget.PRAYER && design != HomeDesign.HERO) &&
-                                            !(it == HomeWidget.MATCHES && design == HomeDesign.BENTO) }) ({
+                                    if (design == HomeDesign.HERO && widgets) ({
                                         HomeDesignWidgetStrip(settings, palette, ar, deviceInfo, sportsKey) { widgetConfig = it }
                                     }) else null
                                 val dashboard: @Composable (Modifier) -> Unit = { modifier ->
                                     HomeDashboardSection(homeSettings, palette, visibleApps, ar, viewModel,
                                         ::contextFor, { popup = "layout" }, modifier, homeQuery, { homeQuery = it },
                                         favorites, moveDraft, { moveDraft = it }, ::commitMove, { moveDraft = null },
-                                        beforeApps, afterFavorites)
+                                        beforeApps, afterFavorites, allVisibleApps)
                                 }
                                 when (design) {
                                     HomeDesign.CLASSIC -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -538,7 +535,7 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
     ar:Boolean,viewModel:MainViewModel,onOpenContext:(InstalledTvApp,String)->Unit,onLayout:()->Unit,
     modifier:Modifier=Modifier,query:String,onQueryChange:(String)->Unit,pinnedFavorites:List<InstalledTvApp>,
     draft:InlineMove?,onDraftChange:(InlineMove)->Unit,onConfirm:()->Unit,onCancel:()->Unit,
-    beforeApps:(@Composable () -> Unit)? = null, afterFavorites:(@Composable () -> Unit)? = null) {
+    beforeApps:(@Composable (Int) -> Unit)? = null, afterFavorites:(@Composable () -> Unit)? = null, recentSource: List<InstalledTvApp> = apps) {
     BoxWithConstraints(modifier.fillMaxHeight()) {
         val columns=homeColumns(settings,maxWidth.value)
         val rowLayout=settings.layoutStyle==AppLayoutStyle.HORIZONTAL_ROWS
@@ -561,9 +558,11 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
         val gap=settings.itemSpacingDp.dp
         val favorites=pinnedFavorites
         val customDesign = settings.homeDesign != HomeDesign.CLASSIC
-        val scrollFavorites = customDesign && favorites.isNotEmpty() && "favorites" !in settings.hiddenHomeSections
-        val fallbackHero = settings.homeDesign == HomeDesign.TIMELINE && !scrollFavorites &&
-            "apps" !in settings.hiddenHomeSections && apps.isNotEmpty() && draft == null
+        val timeline = settings.homeDesign == HomeDesign.TIMELINE
+        val showFavorites = favorites.isNotEmpty() && "favorites" !in settings.hiddenHomeSections
+        val scrollFavorites = customDesign && !timeline && showFavorites
+        val pinnedHeight = pinnedWidgetHeightDp(maxHeight.value, settings.compactWidgetHeightDp,
+            settings.homeDesign)
         var heroPackage by remember { mutableStateOf<String?>(null) }
         val heroApp = if (settings.homeDesign == HomeDesign.HERO && draft == null && "apps" !in settings.hiddenHomeSections)
             apps.firstOrNull { it.packageName == heroPackage } ?: favorites.firstOrNull { fav -> apps.any { it.packageName == fav.packageName } } ?: apps.firstOrNull()
@@ -571,9 +570,10 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
         val onHeroFocus: (InstalledTvApp) -> Unit = { app ->
             if (settings.homeDesign == HomeDesign.HERO) heroPackage = app.packageName
         }
-        val recent=apps.filter{it.lastUsedTime>0}.sortedByDescending{it.lastUsedTime}.take(8)
+        val recent=recentSource.filter{it.lastUsedTime>0}.sortedByDescending{it.lastUsedTime}.take(8)
         val folders=settings.folders.map{folder->folder.id to folder.packageNames.mapNotNull{id->apps.find{it.packageName==id}}}.filter{it.second.isNotEmpty()}
-        val sections=scrollingHomeSections(settings)
+        val sections=scrollingHomeSections(settings).filterNot { settings.homeDesign == HomeDesign.BENTO && it == "recent" }
+            .let { if (timeline) it.sortedBy { section -> if (section == "apps") 0 else 1 } else it }
         val movingColumns=if(draft?.section=="apps"&&!rowLayout)columns else (draft?.order?.size ?: 1).coerceAtLeast(1)
         val state=rememberLazyGridState()
         // Account for headers and full-span rows before the selected tile. Lazy grid
@@ -581,7 +581,7 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
         val appStart=sections.takeWhile{it!="apps"}.sumOf { section->
             when(section){"recent"->if(recent.isNotEmpty())1 else 0;"folders"->folders.size;else->0}
         } + 1 + (if (scrollFavorites) 1 else 0) +
-            (if (beforeApps != null) 1 else 0) + (if (afterFavorites != null) 1 else 0)
+            (if (heroApp != null) 1 else 0) + (if (afterFavorites != null) 1 else 0)
         LaunchedEffect(draft?.section,draft?.index,columns){
             if(draft?.section=="apps"&&!rowLayout&&draft.index>=0){
                 val target=appStart+draft.index
@@ -595,41 +595,49 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
                 HomeAppRow(if(ar)"التطبيقات المفضلة" else "Favorites",favorites,settings,palette,viewModel,{onOpenContext(it,"favorites")},
                     draft?.takeIf{it.section=="favorites"},onDraftChange,onConfirm)
             }
+            // Information and timeline favorites are outside the app scroll container.
+            if (timeline && (showFavorites || beforeApps != null)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (showFavorites) {
+                        Box(Modifier.weight(if (beforeApps != null) .56f else 1f)) {
+                            val compact = settings.copy(
+                                cardHeightDp = minOf(settings.cardHeightDp, (pinnedHeight - 34f).coerceAtLeast(44f)),
+                                appIconSizeDp = minOf(settings.appIconSizeDp, (pinnedHeight - 66f).coerceAtLeast(24f)))
+                            HomeAppRow(if (ar) "المفضلة" else "Favorites", favorites, compact, palette,
+                                viewModel, { onOpenContext(it, "favorites") },
+                                draft?.takeIf { it.section == "favorites" }, onDraftChange, onConfirm)
+                        }
+                    }
+                    if (beforeApps != null) Box(Modifier.weight(if (showFavorites) .44f else 1f)) {
+                        beforeApps(pinnedHeight)
+                    }
+                }
+            } else if (beforeApps != null) beforeApps(pinnedHeight)
             LazyVerticalGrid(columns=GridCells.Fixed(columns),state=state,modifier=Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement=Arrangement.spacedBy(gap),verticalArrangement=Arrangement.spacedBy(gap),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)){
-                if (beforeApps != null) item(key = "design-info", span = { GridItemSpan(maxLineSpan) }) {
-                    beforeApps()
-                }
                 if (heroApp != null) item(key = "hero-selected-app", span = { GridItemSpan(maxLineSpan) }) {
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(if (ar) "التطبيق المحدد · اضغط للفتح" else "Selected app · press to open",
-                            color = palette.primary, fontSize = 14.sp)
-                        TvAppCard(heroApp, settings.copy(cardHeightDp = 180f, appTileStyle = AppTileStyle.CARD),
-                            palette, viewModel, { onOpenContext(it, "apps") }, Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(if (settings.heroPlaybackPreview) .55f else 1f),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(if (ar) "التطبيق المحدد · اضغط للفتح" else "Selected app · press to open",
+                                color = palette.primary, fontSize = 13.sp)
+                            TvAppCard(heroApp, settings.copy(cardHeightDp = 118f, appTileStyle = AppTileStyle.CARD),
+                                palette, viewModel, { onOpenContext(it, "apps") },
+                                Modifier.fillMaxWidth(.85f))
+                        }
+                        if (settings.heroPlaybackPreview) Column(Modifier.weight(.45f).height(136.dp)
+                            .background(palette.surface.copy(alpha = settings.widgetOpacity), RoundedCornerShape(12.dp))
+                            .padding(7.dp).verticalScroll(rememberScrollState())) {
+                            MediaPlaybackWidget(palette, ar, packageFilter = heroApp.packageName, showArtwork = true)
+                        }
                     }
                 }
-                if (fallbackHero) item(key = "design-featured", span = { GridItemSpan(maxLineSpan) }) {
-                    HomeAppRow(if (ar) "التطبيقات" else "Apps", apps.take(3),
-                        settings.copy(cardWidthDp = 248f, cardHeightDp = 140f), palette, viewModel,
-                        { onOpenContext(it, "apps") })
-                }
-                if (scrollFavorites) {
-                    val featured = settings.homeDesign == HomeDesign.TIMELINE && draft == null
-                    if (featured) {
-                        val hero = settings.copy(cardWidthDp = 248f, cardHeightDp = 140f)
-                        item(key = "design-favorites-hero", span = { GridItemSpan(maxLineSpan) }) {
-                            HomeAppRow(if (ar) "المفضلة" else "Favorites", favorites.take(3), hero, palette,
-                                viewModel, { onOpenContext(it, "favorites") })
-                        }
-                        if (favorites.size > 3) item(key = "design-favorites-remaining", span = { GridItemSpan(maxLineSpan) }) {
-                            HomeAppRow("", favorites.drop(3), settings, palette, viewModel,
-                                { onOpenContext(it, "favorites") })
-                        }
-                    } else item(key = "design-favorites", span = { GridItemSpan(maxLineSpan) }) {
-                        HomeAppRow(if (ar) "المفضلة" else "Favorites", favorites, settings, palette, viewModel,
-                            { onOpenContext(it, "favorites") }, draft?.takeIf { it.section == "favorites" },
-                            onDraftChange, onConfirm, onAppFocused = onHeroFocus)
-                    }
+                if (scrollFavorites) item(key = "design-favorites", span = { GridItemSpan(maxLineSpan) }) {
+                    HomeAppRow(if (ar) "المفضلة" else "Favorites", favorites, settings, palette, viewModel,
+                        { onOpenContext(it, "favorites") }, draft?.takeIf { it.section == "favorites" },
+                        onDraftChange, onConfirm, onAppFocused = onHeroFocus)
                 }
                 if (afterFavorites != null) item(key = "design-extra-widgets", span = { GridItemSpan(maxLineSpan) }) {
                     afterFavorites()
@@ -689,6 +697,21 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
                                 AppChannelStrip(listOf(channel),settings,palette,viewModel,Modifier.fillMaxWidth(),showChannelName=false)
                             }
                         }}
+                    }
+                }
+            }
+            if (settings.homeDesign == HomeDesign.BENTO && "recent" !in settings.hiddenHomeSections) {
+                Column(Modifier.fillMaxWidth().background(palette.surface.copy(alpha = settings.widgetOpacity),
+                    RoundedCornerShape(12.dp)).padding(5.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(if (ar) "آخر ٣ تطبيقات" else "Last 3 apps", color = palette.textPrimary, fontSize = 12.sp)
+                    if (recent.isEmpty()) Text(if (ar) "ستظهر التطبيقات بعد تشغيلها" else "Apps appear after launch",
+                        color = palette.textSecondary, fontSize = 11.sp)
+                    else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        recent.take(3).forEach { app ->
+                            TvAppCard(app, settings.copy(cardHeightDp = 80f, appTileStyle = AppTileStyle.CARD),
+                                palette, viewModel, { onOpenContext(it, "recent") },
+                                Modifier.weight(1f), listStyle = true)
+                        }
                     }
                 }
             }

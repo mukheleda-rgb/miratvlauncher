@@ -116,6 +116,18 @@
             </intent-filter>
         </receiver>
 
+        <!-- User explicitly grants notification access for active media session control.
+             No notification contents are read, stored, or transmitted. -->
+        <service
+            android:name=".system.MiraPlaybackListener"
+            android:label="@string/media_access_label"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <!-- Optional Android TV system screensaver (DreamService) -->
         <service
             android:name=".system.MiraDreamService"

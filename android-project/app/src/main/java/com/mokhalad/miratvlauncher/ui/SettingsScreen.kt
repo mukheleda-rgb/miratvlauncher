@@ -473,6 +473,9 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
             NumberControl(l("عرض الودجت %","Widget width %"),settings.widgetWidthPercent,25..45){ width -> update { it.copy(widgetWidthPercent=width) } }
             NumberControl(l("شفافية الودجت %","Widget opacity %"),(settings.widgetOpacity*100).toInt(),25..100,5){ v->update{it.copy(widgetOpacity=v/100f)} }
             Choices(WidgetSide.entries,settings.widgetSide,{ side -> if(side == WidgetSide.START)l("بداية الشاشة","Start") else l("نهاية الشاشة","End") }) { side->update{it.copy(widgetSide=side)} }
+            Toggle(l("معاينة وسائط التصميم هـ", "Hero media preview"), settings.heroPlaybackPreview) {
+                update { it.copy(heroPlaybackPreview = !it.heroPlaybackPreview) }
+            }
             HomeWidget.entries.filterNot { it == HomeWidget.WEATHER }.forEach { id ->
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     Text(widgetLabel(id,isArabic),color=palette.textPrimary,modifier=Modifier.weight(1f))

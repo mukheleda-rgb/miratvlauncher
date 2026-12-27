@@ -52,3 +52,19 @@ Manual follow-up: navigate every row with D-pad, including owners with and
 without channels, and verify no height jump; select six designs and Classic,
 change clock and widget dimensions, change screensaver photos separately,
 restart, and confirm that clearing screensaver photos leaves home untouched.
+
+## 1.7.2 device acceptance
+
+- A: focus an app at the bottom and scroll vertically. The clock and widget row remain fixed.
+- C: add at least six favorites. All favorites occupy one horizontal row, with a separate
+  horizontally scrollable widget area alongside it; apps scroll below both.
+- D: the clock remains above one horizontal strip of equal-size widgets including prayer and weather.
+- E: focus a series of app cards. The smaller featured card follows the selected app. Enable
+  Hero media preview in widget settings to see media artwork/title and supported controls.
+  This is a media session preview, not a capture of another application's live video.
+- F: clock, weather and prayer have equal-size cards in a row; last three apps remain in
+  the footer. Launch four apps and return to Home after each; the footer shows the latest three.
+- Enable Media controls in widget settings; grant optional Android notification access.
+  Start a media app exposing a media session, return Home, and check play/pause and previous/next
+  only when supported. Revoke access and verify a permission prompt rather than a crash.
+- Confirm D-pad navigation in Arabic and English across pinned rows, app grid and footer.

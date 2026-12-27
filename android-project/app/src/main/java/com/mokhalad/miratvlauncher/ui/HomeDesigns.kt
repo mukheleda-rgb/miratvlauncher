@@ -68,18 +68,19 @@ internal fun HomeDesignBackdrop(design: HomeDesign, palette: MiraPalette) {
 @Composable
 internal fun HomeDesignClock(
     settings: MiraSettings, palette: MiraPalette, clock: String, date: String,
-    onWeather: () -> Unit, modifier: Modifier = Modifier, centered: Boolean = false
+    onWeather: () -> Unit, modifier: Modifier = Modifier, centered: Boolean = false,
+    includeWeather: Boolean = true, maxClockSp: Float = 120f
 ) {
     val ar = settings.languageCode.startsWith("ar")
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp),
         horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
         if (settings.showClock) {
             Text(clock, color = palette.textPrimary,
-                fontSize = settings.resolvedHomeClockSize().sp,
+                fontSize = settings.resolvedHomeClockSize().coerceAtMost(maxClockSp).sp,
                 fontWeight = FontWeight.Bold, maxLines = 1)
             Text(date, color = palette.textSecondary, fontSize = 13.sp, maxLines = 1)
         }
-        if (settings.showWeatherCard && settings.homeDesign in setOf(HomeDesign.SPLIT, HomeDesign.ZEN, HomeDesign.BENTO)) {
+        if (includeWeather && settings.showWeatherCard && settings.homeDesign in setOf(HomeDesign.SPLIT, HomeDesign.ZEN, HomeDesign.BENTO)) {
             HeaderWeather(settings, ar, palette, onWeather)
         }
     }
@@ -132,13 +133,20 @@ private fun DesignThumbnail(design: HomeDesign, palette: MiraPalette) {
             }
         } else if (design == HomeDesign.BENTO) {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                Box(Modifier.weight(1f).fillMaxHeight().background(muted, RoundedCornerShape(3.dp)))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    repeat(2) { Box(Modifier.weight(1f).fillMaxWidth().background(muted, RoundedCornerShape(2.dp))) }
-                }
+                repeat(3) { Box(Modifier.weight(1f).fillMaxHeight()
+                    .background(muted, RoundedCornerShape(3.dp))) }
             }
             Row(Modifier.height(9.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 repeat(4) { Box(Modifier.weight(1f).fillMaxHeight().background(block, RoundedCornerShape(2.dp))) }
+            }
+        } else if (design == HomeDesign.TIMELINE) {
+            Box(Modifier.width(28.dp).height(7.dp).background(muted, RoundedCornerShape(3.dp)))
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                repeat(3) { Box(Modifier.weight(1f).fillMaxHeight().background(block, RoundedCornerShape(2.dp))) }
+                repeat(2) { Box(Modifier.weight(1f).fillMaxHeight().background(muted, RoundedCornerShape(2.dp))) }
+            }
+            Row(Modifier.height(9.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                repeat(5) { Box(Modifier.weight(1f).fillMaxHeight().background(block, RoundedCornerShape(2.dp))) }
             }
         } else if (design == HomeDesign.SPLIT || design == HomeDesign.HERO) {
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -190,26 +198,40 @@ internal fun HomeDesignPrayerBar(
     }
 }
 
+/** Reserve room for scrolling apps even with oversized custom widget settings. */
+internal fun pinnedWidgetHeightDp(available: Float, requested: Int, design: HomeDesign): Int {
+    val fraction = when (design) {
+        HomeDesign.ZEN -> .29f
+        HomeDesign.BENTO -> .34f
+        else -> .42f
+    }
+    return minOf(requested, (available * fraction).toInt().coerceAtLeast(68))
+}
+
 @Composable
 internal fun HomeDesignWidgetStrip(
     settings: MiraSettings, palette: MiraPalette, ar: Boolean, info: DeviceInfoSnapshot,
-    sportsKey: String, onConfigure: (HomeWidget) -> Unit
+    sportsKey: String, heightDp: Int = settings.compactWidgetHeightDp, includeWeather: Boolean = false,
+    onConfigure: (HomeWidget) -> Unit
 ) {
-    if (!settings.widgetsEnabled) return
-    val widgets = HomeWidget.entries.filter {
-        it in settings.visibleWidgets && it != HomeWidget.WEATHER &&
-            !(it == HomeWidget.PRAYER && settings.homeDesign in setOf(HomeDesign.TIMELINE, HomeDesign.ZEN, HomeDesign.BENTO)) &&
-            !(it == HomeWidget.MATCHES && settings.homeDesign == HomeDesign.BENTO)
-    }
-    if (widgets.isEmpty()) return
+    val widgets = if (settings.widgetsEnabled) HomeWidget.entries.filter {
+        it in settings.visibleWidgets && it != HomeWidget.WEATHER
+    } else emptyList()
+    val weather = includeWeather && settings.showWeatherCard
+    if (widgets.isEmpty() && !weather) return
     LazyRow(
         Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (weather) item(key = "weather") {
+            CompactWidgetCard(settings, palette, heightDp) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    HeaderWeather(settings, ar, palette) { onConfigure(HomeWidget.WEATHER) }
+                }
+            }
+        }
         items(widgets, key = { it.name }) { id ->
-            Column(Modifier.size(settings.compactWidgetWidthDp.dp, settings.compactWidgetHeightDp.dp)
-                .background(palette.surface.copy(alpha = settings.widgetOpacity), RoundedCornerShape(14.dp))
-                .padding(9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            CompactWidgetCard(settings, palette, heightDp) {
                 WidgetDesignHeading(id, palette, ar) { onConfigure(id) }
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -218,6 +240,14 @@ internal fun HomeDesignWidgetStrip(
             }
         }
     }
+}
+
+@Composable
+private fun CompactWidgetCard(settings: MiraSettings, palette: MiraPalette, heightDp: Int,
+    content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.size(settings.compactWidgetWidthDp.dp, heightDp.dp)
+        .background(palette.surface.copy(alpha = settings.widgetOpacity), RoundedCornerShape(14.dp))
+        .padding(7.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
 }
 
 @Composable
@@ -237,41 +267,46 @@ private fun WidgetDesignHeading(id: HomeWidget, palette: MiraPalette, ar: Boolea
 
 @Composable
 internal fun ZenIntro(settings: MiraSettings, palette: MiraPalette, ar: Boolean, clock: String,
-    date: String, onConfigure: (HomeWidget) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        HomeDesignClock(settings, palette, clock, date, { onConfigure(HomeWidget.WEATHER) }, centered = true)
-        if (settings.widgetsEnabled && HomeWidget.PRAYER in settings.visibleWidgets) {
-            Column(Modifier.widthIn(max = 450.dp).fillMaxWidth(.55f)
-                .background(palette.surface.copy(alpha = settings.widgetOpacity), RoundedCornerShape(14.dp))
-                .padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                WidgetDesignHeading(HomeWidget.PRAYER, palette, ar) { onConfigure(HomeWidget.PRAYER) }
-                DesignPrayer(settings, palette, ar, timeline = false)
-            }
-        }
+    date: String, info: DeviceInfoSnapshot, sportsKey: String, heightDp: Int,
+    onConfigure: (HomeWidget) -> Unit) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        HomeDesignClock(settings, palette, clock, date, { onConfigure(HomeWidget.WEATHER) },
+            centered = true, includeWeather = false, maxClockSp = heightDp.toFloat().coerceIn(32f, 96f))
+        HomeDesignWidgetStrip(settings, palette, ar, info, sportsKey, heightDp,
+            includeWeather = true, onConfigure = onConfigure)
     }
 }
 
 @Composable
 internal fun BentoIntro(settings: MiraSettings, palette: MiraPalette, ar: Boolean, clock: String,
-    date: String, info: DeviceInfoSnapshot, sportsKey: String, onConfigure: (HomeWidget) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (settings.showClock || settings.showWeatherCard) {
-            Box(Modifier.weight(1f).height(188.dp)
-                .background(palette.surface.copy(alpha = settings.widgetOpacity), RoundedCornerShape(16.dp))
-                .padding(12.dp), contentAlignment = Alignment.Center) {
-                HomeDesignClock(settings, palette, clock, date, { onConfigure(HomeWidget.WEATHER) }, centered = true)
+    date: String, info: DeviceInfoSnapshot, sportsKey: String, heightDp: Int,
+    onConfigure: (HomeWidget) -> Unit) {
+    // Clock, weather, prayer and all enabled cards use identical outer geometry.
+    LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (settings.showClock) item(key = "clock") {
+            CompactWidgetCard(settings, palette, heightDp) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    HomeDesignClock(settings, palette, clock, date, {}, centered = true,
+                        includeWeather = false, maxClockSp = (heightDp - 30f).coerceAtLeast(20f))
+                }
             }
         }
-        if (settings.widgetsEnabled && settings.visibleWidgets.any { it == HomeWidget.PRAYER || it == HomeWidget.MATCHES }) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (HomeWidget.PRAYER in settings.visibleWidgets) HomeDesignPrayerBar(settings, palette, ar) { onConfigure(HomeWidget.PRAYER) }
-                if (HomeWidget.MATCHES in settings.visibleWidgets) {
-                    Column(Modifier.fillMaxWidth().background(palette.surface.copy(alpha = settings.widgetOpacity),
-                        RoundedCornerShape(14.dp)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        WidgetDesignHeading(HomeWidget.MATCHES, palette, ar) { onConfigure(HomeWidget.MATCHES) }
-                        DesignWidgetBody(HomeWidget.MATCHES, settings, palette, ar, info, sportsKey)
-                    }
+        if (settings.showWeatherCard) item(key = "weather") {
+            CompactWidgetCard(settings, palette, heightDp) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    HeaderWeather(settings, ar, palette) { onConfigure(HomeWidget.WEATHER) }
+                }
+            }
+        }
+        if (settings.widgetsEnabled) items(
+            HomeWidget.entries.filter { it in settings.visibleWidgets && it != HomeWidget.WEATHER },
+            key = { it.name }) { id ->
+            CompactWidgetCard(settings, palette, heightDp) {
+                WidgetDesignHeading(id, palette, ar) { onConfigure(id) }
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    DesignWidgetBody(id, settings, palette, ar, info, sportsKey)
                 }
             }
         }
