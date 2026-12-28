@@ -52,11 +52,11 @@ def find(root, name):
     assert len(found) == 1, (name, [(tag(n), n.get("text"), n.get("bounds")) for n in root.iter("node")])
     return found[0]
 
-def check_alignment(root, row_name, alignment, count):
+def check_alignment(root, row_name, alignment, count, prefix="app-card-"):
     row = find(root, row_name)
     x1, y1, x2, y2 = bounds(row)
     cards = [bounds(n) for n in root.iter("node")
-             if tag(n).startswith("app-card-") and y1 <= (bounds(n)[1] + bounds(n)[3]) / 2 <= y2]
+             if tag(n).startswith(prefix) and y1 <= (bounds(n)[1] + bounds(n)[3]) / 2 <= y2]
     assert len(cards) == count, (row_name, cards, bounds(row))
     left, right = min(b[0] for b in cards), max(b[2] for b in cards)
     tol = max(24, (x2 - x1) * .06)
@@ -99,12 +99,19 @@ for count, app, fav in [(1, "CENTER", "CENTER"), (2, "LEFT", "RIGHT"), (2, "RIGH
     check_alignment(tree, "favorite-row", fav, count)
     check_weather(tree, "CLASSIC")
 # In a grid with room for five cards, two remaining apps must center as a group.
-seed(dict(base, layoutStyle="GRID", hiddenHomeSections=["recent", "folders", "inputs", "favorites"],
-          hiddenPackages=sorted(packages - set(visible)), appRowAlignment="CENTER"))
-check_alignment(dump(), "app-grid-row-0", "CENTER", 2)
+for alignment in ("CENTER", "LEFT", "RIGHT"):
+    seed(dict(base, layoutStyle="GRID", hiddenHomeSections=["recent", "folders", "inputs", "favorites"],
+              hiddenPackages=sorted(packages - set(visible)), appRowAlignment=alignment))
+    check_alignment(dump(), "app-grid-row-0", alignment, 2)
 for design in ("MAIN", "SPLIT", "ZEN", "HERO"):
     seed(dict(base, homeDesign=design, hiddenPackages=sorted(packages - set(visible)),
               hiddenHomeSections=["recent", "folders", "inputs", "favorites"]))
     check_weather(dump(), design)
+for alignment in ("CENTER", "LEFT", "RIGHT"):
+    seed(dict(base, homeDesign="MAIN", widgetsEnabled=True, visibleWidgets=["DEVICE"],
+              compactWidgetWidthDp=140, compactWidgetHeightDp=110,
+              widgetRowAlignment=alignment, hiddenPackages=sorted(packages - set(visible)),
+              hiddenHomeSections=["recent", "folders", "inputs", "favorites"]))
+    check_alignment(dump(), "widget-row", alignment, 1, prefix="widget-card-")
 adb("shell", "am", "force-stop", PKG)
 print("ACTUAL APP ROW, GRID AND FIVE CLOCK/WEATHER LAYOUTS PASSED")

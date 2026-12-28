@@ -239,6 +239,27 @@ internal fun homeAppCellAlignment(alignment: HomeRowAlignment): Alignment = when
     else -> Alignment.Center
 }
 
+/** Align the measured strip itself, rather than asking LazyRow's RTL
+ * placement logic to align its items. Overflow retains a full scrolling viewport. */
+internal fun fittedStripWidth(viewport: Dp, count: Int, cardWidth: Dp, gap: Dp,
+                              horizontalPadding: Dp, alignment: HomeRowAlignment,
+                              autoCenter: Boolean = false): Dp {
+    if (alignment == HomeRowAlignment.AUTO && !autoCenter) return viewport
+    val content = cardWidth * count.coerceAtLeast(0) +
+        gap * (count - 1).coerceAtLeast(0) + horizontalPadding * 2
+    return minOf(viewport, content)
+}
+
+@Composable
+internal fun AlignedStripViewport(modifier: Modifier, count: Int, cardWidth: Dp, gap: Dp,
+                                  horizontalPadding: Dp, alignment: HomeRowAlignment,
+                                  autoCenter: Boolean = false, content: @Composable (Dp) -> Unit) {
+    BoxWithConstraints(modifier.fillMaxWidth(),
+        contentAlignment = homeAppCellAlignment(alignment)) {
+        content(fittedStripWidth(maxWidth, count, cardWidth, gap, horizontalPadding, alignment, autoCenter))
+    }
+}
+
 @Composable
 internal fun HomeDesignWidgetStrip(
     settings: MiraSettings, palette: MiraPalette, ar: Boolean, info: DeviceInfoSnapshot,
@@ -256,10 +277,13 @@ internal fun HomeDesignWidgetStrip(
         Spacer(Modifier.fillMaxWidth().height(reserved))
         return
     }
-    LazyRow(
-        Modifier.fillMaxWidth().height(reserved), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-        horizontalArrangement = homeWidgetArrangement(settings.homeDesign, settings.widgetRowAlignment)
-    ) {
+    AlignedStripViewport(Modifier.height(reserved).testTag("widget-row"),
+        widgets.size + if (weather) 1 else 0, settings.compactWidgetWidthDp.dp, 10.dp, 6.dp,
+        settings.widgetRowAlignment, autoCenter = settings.homeDesign == HomeDesign.ZEN) { width ->
+      LazyRow(
+        Modifier.width(width).fillMaxHeight(), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
         if (weather) item(key = "weather") {
             CompactWidgetCard(settings, palette, heightDp) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -268,7 +292,7 @@ internal fun HomeDesignWidgetStrip(
             }
         }
         items(widgets, key = { it.name }) { id ->
-            CompactWidgetCard(settings, palette, heightDp) {
+            CompactWidgetCard(settings, palette, heightDp, Modifier.testTag("widget-card-" + id.name)) {
                 WidgetDesignHeading(id, palette, ar) { onConfigure(id) }
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -276,13 +300,14 @@ internal fun HomeDesignWidgetStrip(
                 }
             }
         }
+      }
     }
 }
 
 @Composable
 private fun CompactWidgetCard(settings: MiraSettings, palette: MiraPalette, heightDp: Int,
-    content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.size(settings.compactWidgetWidthDp.dp, heightDp.dp)
+    modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.size(settings.compactWidgetWidthDp.dp, heightDp.dp)
         .background(palette.surface.copy(alpha = settings.widgetOpacity), RoundedCornerShape(14.dp))
         .padding(7.dp), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
 }

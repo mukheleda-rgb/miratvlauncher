@@ -756,8 +756,10 @@ private fun HomeAppRow(title:String,apps:List<InstalledTvApp>,settings:MiraSetti
         if(title.isNotBlank())Text(title,color=palette.textPrimary,fontSize=16.sp,fontWeight=FontWeight.SemiBold)
         val reserveChannels = draft == null && channelsByApp.isNotEmpty()
         val reservedHeight = appRowHeightDp(tileHeight(settings, false), reserveChannels, channelViewportHeightDp)
-        LazyRow(state=state, modifier=Modifier.fillMaxWidth().height(reservedHeight.dp).testTag(rowTag),
-            verticalAlignment=Alignment.Top, horizontalArrangement=homeRowArrangement(settings.itemSpacingDp.dp, rowAlignment),
+        AlignedStripViewport(Modifier.height(reservedHeight.dp).testTag(rowTag),
+            apps.size, tileWidth(settings).dp, settings.itemSpacingDp.dp, 7.dp, rowAlignment) { width ->
+          LazyRow(state=state, modifier=Modifier.width(width).fillMaxHeight(),
+            verticalAlignment=Alignment.Top, horizontalArrangement=Arrangement.spacedBy(settings.itemSpacingDp.dp),
             contentPadding=PaddingValues(horizontal=7.dp,vertical=7.dp)){
             items(orderedForMove(apps,draft),key={it.packageName}){app->
                 val owned=channelsByApp[app.packageName].orEmpty()
@@ -772,6 +774,7 @@ private fun HomeAppRow(title:String,apps:List<InstalledTvApp>,settings:MiraSetti
                 }else TvAppCard(app,settings,palette,viewModel,onContext,placement,
                     draft=draft,onDraftChange=onDraftChange,onConfirm=onConfirm, onFocused = { onAppFocused(app) })
             }
+          }
         }
     }
 }
@@ -785,8 +788,10 @@ private fun AlignedAppGridRow(apps: List<InstalledTvApp>, settings: MiraSettings
     palette: MiraPalette, viewModel: MainViewModel, onContext: (InstalledTvApp) -> Unit,
     draft: InlineMove?, onDraftChange: (InlineMove) -> Unit, onConfirm: () -> Unit,
     onAppFocused: (InstalledTvApp) -> Unit = {}, rowTag: String) {
-    Row(Modifier.fillMaxWidth().testTag(rowTag),
-        horizontalArrangement = homeRowArrangement(settings.itemSpacingDp.dp, settings.appRowAlignment),
+    AlignedStripViewport(Modifier.testTag(rowTag), apps.size, tileWidth(settings).dp,
+        settings.itemSpacingDp.dp, 0.dp, settings.appRowAlignment) { width ->
+      Row(Modifier.width(width),
+        horizontalArrangement = Arrangement.spacedBy(settings.itemSpacingDp.dp),
         verticalAlignment = Alignment.CenterVertically) {
         apps.forEach { app ->
             androidx.compose.runtime.key(app.packageName) {
@@ -797,6 +802,7 @@ private fun AlignedAppGridRow(apps: List<InstalledTvApp>, settings: MiraSettings
                     onFocused = { onAppFocused(app) })
             }
         }
+      }
     }
 }
 
