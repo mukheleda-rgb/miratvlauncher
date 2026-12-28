@@ -4,6 +4,8 @@ import com.mokhalad.miratvlauncher.data.*
 import com.mokhalad.miratvlauncher.settings.*
 import com.mokhalad.miratvlauncher.ui.appStoragePercent
 import com.mokhalad.miratvlauncher.ui.heroPinnedHeightDp
+import com.mokhalad.miratvlauncher.ui.heroCardWidthFraction
+import com.mokhalad.miratvlauncher.ui.heroShortcutSizeDp
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*
@@ -17,6 +19,14 @@ class HeroDashboardTest {
         }
         assertEquals(2.5, appStoragePercent(25, 1000)!!, .0001)
         assertNull(appStoragePercent(25, 0))
+    }
+
+    @Test fun embeddedDetailsAndShortcutGeometry() {
+        assertEquals(.43f, heroCardWidthFraction(HeroInfoPlacement.NONE), 0f)
+        assertEquals(.72f, heroCardWidthFraction(HeroInfoPlacement.BESIDE), 0f)
+        assertEquals(.72f, heroCardWidthFraction(HeroInfoPlacement.BELOW), 0f)
+        assertEquals(66f, heroShortcutSizeDp(220f), 0f)
+        assertEquals(47f, heroShortcutSizeDp(100f), 0f)
     }
 
     @Test fun independentHeroFlagsAndWidgetSelectionRoundTrip() {

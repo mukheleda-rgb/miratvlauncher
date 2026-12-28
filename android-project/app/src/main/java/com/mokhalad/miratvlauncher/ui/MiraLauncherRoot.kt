@@ -386,7 +386,21 @@ fun MiraLauncherRoot(
                                                 .background(palette.surface.copy(alpha = settings.widgetOpacity), RoundedCornerShape(18.dp))
                                                 .padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            HomeDesignClock(settings, palette, clockText, dateText, { widgetConfig = HomeWidget.WEATHER })
+                                            if (settings.showClock || settings.showWeatherCard) BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                                val clockFraction = if (!settings.showWeatherCard) .34f
+                                                    else if (settings.clock24Hour) .18f else .14f
+                                                val maxClockSp = (maxWidth.value * clockFraction).coerceIn(18f, 120f)
+                                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                    if (settings.showClock)
+                                                        HomeDesignClock(settings, palette, clockText, dateText,
+                                                            { widgetConfig = HomeWidget.WEATHER }, Modifier.weight(1f),
+                                                            includeWeather = false, maxClockSp = maxClockSp)
+                                                    if (settings.showWeatherCard) Box(Modifier.weight(if (settings.showClock) .75f else 1f)) {
+                                                        HeaderWeather(settings, ar, palette) { widgetConfig = HomeWidget.WEATHER }
+                                                    }
+                                                }
+                                            }
                                             if (widgets) HomeWidgets(settings, palette, ar, deviceInfo,
                                                 Modifier.weight(1f), sportsKey) { widgetConfig = it }
                                         }
@@ -837,7 +851,8 @@ private fun AppsManagerSection(settings:MiraSettings,palette:MiraPalette,query:S
 @Composable
 internal fun TvAppCard(app:InstalledTvApp,settings:MiraSettings,palette:MiraPalette,viewModel:MainViewModel,
     onOpenContext:(InstalledTvApp)->Unit,cardModifier:Modifier=Modifier.width(tileWidth(settings).dp),listStyle:Boolean=false,
-    draft:InlineMove?=null,onDraftChange:(InlineMove)->Unit={},onConfirm:()->Unit={},onFocused: () -> Unit = {}){
+    draft:InlineMove?=null,onDraftChange:(InlineMove)->Unit={},onConfirm:()->Unit={},
+    detailsContent: (@Composable () -> Unit)? = null, onFocused: () -> Unit = {}){
     val shape=RoundedCornerShape(settings.cardCornerRadiusDp.dp)
     val focusShape=if(settings.appFocusShape==AppFocusShape.ROUND)RoundedCornerShape(50)else RoundedCornerShape(0.dp)
     val iconStyle=settings.appTileStyle==AppTileStyle.ICON
@@ -865,7 +880,14 @@ internal fun TvAppCard(app:InstalledTvApp,settings:MiraSettings,palette:MiraPale
         border=ClickableSurfaceDefaults.border(focusedBorder=Border(BorderStroke(if(iconStyle)0.dp else 3.dp,if(iconStyle)Color.Transparent else palette.focusBorder),shape=focusShape)),
         shape=ClickableSurfaceDefaults.shape(shape)){
         Box(Modifier.fillMaxSize().then(if(picked&&!iconStyle)Modifier.border(3.dp,palette.primary,focusShape)else Modifier)){
-            AppTileContent(app,settings,palette,viewModel,listStyle,focused||picked)
+            if (detailsContent == null) {
+                AppTileContent(app,settings,palette,viewModel,listStyle,focused||picked)
+            } else Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(.44f).fillMaxHeight()) {
+                    AppTileContent(app,settings,palette,viewModel,listStyle,focused||picked)
+                }
+                Box(Modifier.weight(.56f).fillMaxHeight()) { detailsContent() }
+            }
             if(picked)Icon(Icons.Default.OpenWith,if(settings.languageCode=="ar")"جار التحريك"else "Moving",tint=palette.primary,modifier=Modifier.align(Alignment.TopEnd).padding(3.dp).size(18.dp))
         }
     }

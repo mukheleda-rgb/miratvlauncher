@@ -568,17 +568,11 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
             NumberControl(l("عرض الودجت %","Widget width %"),settings.widgetWidthPercent,25..45){ width -> update { it.copy(widgetWidthPercent=width) } }
             NumberControl(l("شفافية الودجت %","Widget opacity %"),(settings.widgetOpacity*100).toInt(),25..100,5){ v->update{it.copy(widgetOpacity=v/100f)} }
             Choices(WidgetSide.entries,settings.widgetSide,{ side -> if(side == WidgetSide.START)l("بداية الشاشة","Start") else l("نهاية الشاشة","End") }) { side->update{it.copy(widgetSide=side)} }
-            Toggle(l("معاينة وسائط التصميم هـ", "Hero media preview"), settings.heroPlaybackPreview) {
-                update { it.copy(heroPlaybackPreview = !it.heroPlaybackPreview) }
+            Toggle(l("معلومات التطبيق داخل البطاقة البارزة – تصميم هـ", "Featured app details inside card – Hero"),
+                settings.heroInfoPlacement != HeroInfoPlacement.NONE) {
+                update { it.copy(heroInfoPlacement = if (it.heroInfoPlacement == HeroInfoPlacement.NONE)
+                    HeroInfoPlacement.BESIDE else HeroInfoPlacement.NONE) }
             }
-            Text(l("معلومات التطبيق البارز – تصميم هـ", "Featured app information – Hero"), color = palette.primary)
-            Choices(HeroInfoPlacement.entries, settings.heroInfoPlacement, { placement ->
-                when (placement) {
-                    HeroInfoPlacement.NONE -> l("إخفاء", "Hidden")
-                    HeroInfoPlacement.BESIDE -> l("بجانب البطاقة", "Beside card")
-                    HeroInfoPlacement.BELOW -> l("أسفل البطاقة", "Below card")
-                }
-            }) { placement -> update { it.copy(heroInfoPlacement = placement) } }
             Toggle(l("ترشيحات الأفلام والمسلسلات – تصميم هـ", "Movie and series picks – Hero"),
                 settings.heroRecommendationsEnabled) { update { it.copy(heroRecommendationsEnabled = !it.heroRecommendationsEnabled) } }
             HeroRecommendationsSettings(viewModel, palette, isArabic)

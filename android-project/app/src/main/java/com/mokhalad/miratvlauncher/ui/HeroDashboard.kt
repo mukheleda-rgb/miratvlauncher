@@ -47,8 +47,13 @@ import java.util.Date
 import java.util.Locale
 
 internal fun heroPinnedHeightDp(available: Float, info: HeroInfoPlacement): Float =
-    (available * if (info == HeroInfoPlacement.BELOW) .48f else .39f)
-        .coerceIn(72f, if (info == HeroInfoPlacement.BELOW) 185f else 146f)
+    (available * if (info != HeroInfoPlacement.NONE) .42f else .39f)
+        .coerceIn(72f, if (info != HeroInfoPlacement.NONE) 156f else 146f)
+
+internal fun heroCardWidthFraction(info: HeroInfoPlacement): Float =
+    if (info == HeroInfoPlacement.NONE) .43f else .72f
+
+internal fun heroShortcutSizeDp(available: Float): Float = ((available - 6f) / 2f).coerceIn(0f, 66f)
 
 internal fun appStoragePercent(bytes: Long, total: Long): Double? =
     if (total <= 0L || bytes < 0L) null else bytes.toDouble() * 100.0 / total
@@ -59,43 +64,27 @@ internal fun HeroFeaturedRow(
     viewModel: MainViewModel, storage: StorageSummary?, heightDp: Float,
     onContext: (InstalledTvApp) -> Unit
 ) {
-    val below = settings.heroInfoPlacement == HeroInfoPlacement.BELOW
-    val beside = settings.heroInfoPlacement == HeroInfoPlacement.BESIDE
-    val media = settings.heroPlaybackPreview
-    val cardHeight = if (below) (heightDp - 58f).coerceAtLeast(44f) else (heightDp - 20f).coerceAtLeast(52f)
-    @Composable fun AppCard(modifier: Modifier) {
-        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally,
+    val showInfo = settings.heroInfoPlacement != HeroInfoPlacement.NONE
+    val cardHeight = (heightDp - 20f).coerceAtLeast(52f)
+    BoxWithConstraints(Modifier.fillMaxWidth().height(heightDp.dp)) {
+        val cardWidth = maxWidth * heroCardWidthFraction(settings.heroInfoPlacement)
+        Column(Modifier.align(Alignment.TopCenter).width(cardWidth),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(if (ar) "التطبيق البارز" else "Featured app", color = palette.primary, fontSize = 11.sp)
+            val details: (@Composable () -> Unit)? = if (showInfo) ({
+                FeaturedAppInfo(app, storage, palette, ar, Modifier.fillMaxSize())
+            }) else null
             TvAppCard(app, settings.copy(cardHeightDp = cardHeight, appTileStyle = AppTileStyle.CARD,
-                showAppCardBackground = true), palette, viewModel, onContext, Modifier.fillMaxWidth())
-            if (below) FeaturedAppInfo(app, storage, palette, ar, Modifier.fillMaxWidth(), compact = true)
-        }
-    }
-    BoxWithConstraints(Modifier.fillMaxWidth().height(heightDp.dp)) {
-        val cardWidth = if (media) maxWidth * (if (beside) .33f else .46f) else maxWidth * .43f
-        if (!media) {
-            // Center the actual card, not a weighted left-hand column.
-            AppCard(Modifier.align(Alignment.TopCenter).width(cardWidth))
-            if (beside) FeaturedAppInfo(app, storage, palette, ar,
-                Modifier.align(Alignment.CenterEnd).width(maxWidth * .27f).fillMaxHeight(), compact = false)
-        } else Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            AppCard(Modifier.width(cardWidth))
-            if (beside) FeaturedAppInfo(app, storage, palette, ar,
-                Modifier.weight(1f).fillMaxHeight(), compact = false)
-            Column(Modifier.weight(1f).fillMaxHeight()
-                .background(palette.surface.copy(alpha = settings.widgetOpacity), RoundedCornerShape(12.dp))
-                .padding(6.dp).verticalScroll(rememberScrollState())) {
-                MediaPlaybackWidget(palette, ar, packageFilter = app.packageName, showArtwork = true)
-            }
+                showAppCardBackground = true), palette, viewModel, onContext, Modifier.fillMaxWidth(),
+                detailsContent = details)
         }
     }
 }
 
 @Composable
 private fun FeaturedAppInfo(app: InstalledTvApp, storage: StorageSummary?, palette: MiraPalette, ar: Boolean,
-    modifier: Modifier, compact: Boolean) {
+    modifier: Modifier) {
     val measured = storage?.allAppSizes?.get(app.packageName)
     val bytes = measured?.sizeBytes ?: app.estimatedApkSizeBytes
     val percent = appStoragePercent(bytes, storage?.totalBytes ?: 0L)
@@ -109,59 +98,53 @@ private fun FeaturedAppInfo(app: InstalledTvApp, storage: StorageSummary?, palet
         (if (ar) "آخر فتح" else "Last opened") to date(app.lastUsedTime, true),
         (if (ar) "من التخزين" else "Of storage") to (percent?.let { String.format(locale, "%.2f%%", it) } ?: "—")
     )
-    Column(modifier.background(palette.surface.copy(alpha = .72f), RoundedCornerShape(10.dp))
-        .padding(5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (compact) lines.chunked(2).forEach { pair ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                pair.forEach { (label, value) ->
-                    Text("$label: $value", modifier = Modifier.weight(1f), color = palette.textPrimary,
-                        fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            lines.forEach { (label, value) ->
-                Text(label, color = palette.textSecondary, fontSize = 10.sp)
-                Text(value, color = palette.textPrimary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            if (measured?.exact != true) Text(if (ar) "~ حجم APK تقريبي" else "~ Estimated APK size",
-                color = palette.textSecondary, fontSize = 9.sp)
+    Column(modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+        verticalArrangement = Arrangement.SpaceEvenly) {
+        lines.forEach { (label, value) ->
+            Text("$label: $value", color = palette.textPrimary, fontSize = 11.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (measured?.exact != true) Text(if (ar) "~ حجم APK تقريبي" else "~ Estimated APK size",
+            color = palette.textSecondary, fontSize = 9.sp, maxLines = 1)
     }
 }
 
 @Composable
 internal fun HeroSidebar(settings: MiraSettings, palette: MiraPalette, ar: Boolean,
     viewModel: MainViewModel, modifier: Modifier) {
-    Column(modifier.fillMaxHeight().background(palette.surface.copy(alpha = settings.widgetOpacity),
-        RoundedCornerShape(16.dp)).padding(6.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            HeroShortcut(Icons.Default.Shop, if (ar) "المتجر" else "Store", palette, Modifier.weight(1f)) {
-                viewModel.systemActions.openPlayStore()
+    BoxWithConstraints(modifier.fillMaxHeight().padding(6.dp)) {
+        val shortcutSize = heroShortcutSizeDp(maxWidth.value).dp
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                HeroShortcut(Icons.Default.Shop, if (ar) "المتجر" else "Store", palette,
+                    Modifier.size(shortcutSize), settings.cardOpacity) { viewModel.systemActions.openPlayStore() }
+                HeroShortcut(Icons.Default.Settings, if (ar) "النظام" else "System", palette,
+                    Modifier.size(shortcutSize), settings.cardOpacity) { viewModel.systemActions.openSystemSettings() }
             }
-            HeroShortcut(Icons.Default.Settings, if (ar) "النظام" else "System", palette, Modifier.weight(1f)) {
-                viewModel.systemActions.openSystemSettings()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                HeroShortcut(Icons.Default.Bluetooth, if (ar) "بلوتوث" else "Bluetooth", palette,
+                    Modifier.size(shortcutSize), settings.cardOpacity) {
+                    if (!viewModel.systemActions.openBluetoothSettings()) viewModel.systemActions.openSystemSettings()
+                }
+                HeroShortcut(Icons.Default.Wifi, if (ar) "واي فاي" else "Wi-Fi", palette,
+                    Modifier.size(shortcutSize), settings.cardOpacity) {
+                    if (!viewModel.systemActions.openWifiSettings()) viewModel.systemActions.openSystemSettings()
+                }
             }
+            if (settings.heroRecommendationsEnabled)
+                ScreenRecommendationsWidget(palette, ar, Modifier.fillMaxWidth(), settings.cardOpacity)
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            HeroShortcut(Icons.Default.Bluetooth, if (ar) "بلوتوث" else "Bluetooth", palette, Modifier.weight(1f)) {
-                if (!viewModel.systemActions.openBluetoothSettings()) viewModel.systemActions.openSystemSettings()
-            }
-            HeroShortcut(Icons.Default.Wifi, if (ar) "واي فاي" else "Wi-Fi", palette, Modifier.weight(1f)) {
-                if (!viewModel.systemActions.openWifiSettings()) viewModel.systemActions.openSystemSettings()
-            }
-        }
-        if (settings.heroRecommendationsEnabled) ScreenRecommendationsWidget(palette, ar, Modifier.fillMaxWidth())
     }
 }
 
 @Composable
 private fun HeroShortcut(icon: ImageVector, label: String, palette: MiraPalette, modifier: Modifier,
-    onClick: () -> Unit) {
+    opacity: Float, onClick: () -> Unit) {
     val shape = RoundedCornerShape(10.dp)
-    Surface(onClick = onClick, modifier = modifier.aspectRatio(1f),
-        colors = ClickableSurfaceDefaults.colors(containerColor = palette.surfaceElevated, focusedContainerColor = palette.surface),
+    Surface(onClick = onClick, modifier = modifier,
+        colors = ClickableSurfaceDefaults.colors(containerColor = palette.surface.copy(alpha = opacity),
+            focusedContainerColor = palette.surfaceElevated.copy(alpha = opacity)),
         border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, palette.focusBorder), shape = shape)),
         shape = ClickableSurfaceDefaults.shape(shape)) {
         Column(Modifier.fillMaxSize().padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -194,7 +177,8 @@ internal fun HeroRecommendationsSettings(viewModel: MainViewModel, palette: Mira
 }
 
 @Composable
-internal fun ScreenRecommendationsWidget(palette: MiraPalette, ar: Boolean, modifier: Modifier = Modifier) {
+internal fun ScreenRecommendationsWidget(palette: MiraPalette, ar: Boolean, modifier: Modifier = Modifier,
+    cardOpacity: Float = 1f) {
     val context = LocalContext.current
     var token by remember { mutableStateOf(ScreenRecommendationRepository.tmdbToken(context)) }
     LaunchedEffect(Unit) {
@@ -216,7 +200,6 @@ internal fun ScreenRecommendationsWidget(palette: MiraPalette, ar: Boolean, modi
     val picks = batch?.picks.orEmpty()
     val index = currentPickIndex(now, batch?.fetchedAt ?: now, picks.size)
     val pick = picks.getOrNull(index)
-    val next = if (picks.size > 1) picks[(index + 1) % picks.size] else null
     var selected by remember { mutableStateOf<ScreenPick?>(null) }
     val shape = RoundedCornerShape(12.dp)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -233,8 +216,8 @@ internal fun ScreenRecommendationsWidget(palette: MiraPalette, ar: Boolean, modi
             val open = { selected = pick }
             Surface(onClick = open, onLongClick = copy,
                 modifier = Modifier.fillMaxWidth().remoteReleaseClick(open, copy),
-                colors = ClickableSurfaceDefaults.colors(containerColor = palette.surfaceElevated,
-                    focusedContainerColor = palette.surface),
+                colors = ClickableSurfaceDefaults.colors(containerColor = palette.surface.copy(alpha = cardOpacity),
+                    focusedContainerColor = palette.surfaceElevated.copy(alpha = cardOpacity)),
                 border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, palette.focusBorder), shape = shape)),
                 shape = ClickableSurfaceDefaults.shape(shape)) {
                 Column(Modifier.fillMaxWidth().padding(5.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -262,14 +245,7 @@ internal fun ScreenRecommendationsWidget(palette: MiraPalette, ar: Boolean, modi
                         Image(painterResource(R.drawable.tmdb_credit), "TMDB", Modifier.width(54.dp).height(10.dp))
                 }
             }
-            if (next != null) Row(verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                AsyncImage(next.poster, null, Modifier.size(38.dp, 48.dp), contentScale = ContentScale.Fit)
-                Column(Modifier.weight(1f)) {
-                    Text(if (ar) "التالي" else "Next", color = palette.textSecondary, fontSize = 10.sp)
-                    Text(next.title, color = palette.textPrimary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-            }
+
         }
     }
     selected?.let { item ->
