@@ -23,9 +23,10 @@ enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING, ONLIN
         val available = direct
     }
 }
+@Serializable enum class HeroInfoPlacement { NONE, BESIDE, BELOW }
 @Serializable enum class AppTileStyle { CARD, ICON }
 @Serializable enum class AppFocusShape { ROUND, SQUARE }
-@Serializable enum class HomeWidget { MATCHES, PRAYER, NEWS, WEATHER, DEVICE, DATE, MEDIA }
+@Serializable enum class HomeWidget { MATCHES, PRAYER, NEWS, WEATHER, DEVICE, DATE, MEDIA, RECOMMENDATIONS }
 @Serializable enum class WidgetSide { START, END }
 @Serializable enum class NewsSource { BBC_ARABIC, BBC_ENGLISH }
 @Serializable enum class BundledFont(val labelEn: String, val labelAr: String) {
@@ -146,6 +147,8 @@ data class MiraSettings(
     val compactWidgetWidthDp: Int = 200,
     val compactWidgetHeightDp: Int = 160,
     val heroPlaybackPreview: Boolean = false,
+    val heroInfoPlacement: HeroInfoPlacement = HeroInfoPlacement.BESIDE,
+    val heroRecommendationsEnabled: Boolean = true,
     val gridColumns: Int = 5,
     val cardHeightDp: Float = 128f,
     val cardWidthDp: Float = 196f,

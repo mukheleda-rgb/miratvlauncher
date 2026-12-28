@@ -571,6 +571,17 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
             Toggle(l("معاينة وسائط التصميم هـ", "Hero media preview"), settings.heroPlaybackPreview) {
                 update { it.copy(heroPlaybackPreview = !it.heroPlaybackPreview) }
             }
+            Text(l("معلومات التطبيق البارز – تصميم هـ", "Featured app information – Hero"), color = palette.primary)
+            Choices(HeroInfoPlacement.entries, settings.heroInfoPlacement, { placement ->
+                when (placement) {
+                    HeroInfoPlacement.NONE -> l("إخفاء", "Hidden")
+                    HeroInfoPlacement.BESIDE -> l("بجانب البطاقة", "Beside card")
+                    HeroInfoPlacement.BELOW -> l("أسفل البطاقة", "Below card")
+                }
+            }) { placement -> update { it.copy(heroInfoPlacement = placement) } }
+            Toggle(l("ترشيحات الأفلام والمسلسلات – تصميم هـ", "Movie and series picks – Hero"),
+                settings.heroRecommendationsEnabled) { update { it.copy(heroRecommendationsEnabled = !it.heroRecommendationsEnabled) } }
+            HeroRecommendationsSettings(viewModel, palette, isArabic)
             HomeWidget.entries.filterNot { it == HomeWidget.WEATHER }.forEach { id ->
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     Text(widgetLabel(id,isArabic),color=palette.textPrimary,modifier=Modifier.weight(1f))

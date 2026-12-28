@@ -220,7 +220,9 @@ internal fun HomeDesignWidgetStrip(
     onConfigure: (HomeWidget) -> Unit
 ) {
     val widgets = if (settings.widgetsEnabled) HomeWidget.entries.filter {
-        it in settings.visibleWidgets && it != HomeWidget.WEATHER
+        it in settings.visibleWidgets && it != HomeWidget.WEATHER &&
+            !(settings.homeDesign == HomeDesign.HERO && settings.heroRecommendationsEnabled &&
+                it == HomeWidget.RECOMMENDATIONS)
     } else emptyList()
     val weather = includeWeather && settings.showWeatherCard
     if (widgets.isEmpty() && !weather) return

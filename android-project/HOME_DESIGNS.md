@@ -79,3 +79,18 @@ restart, and confirm that clearing screensaver photos leaves home untouched.
   preview. No Home images or settings should be overwritten. Switch back to Local & saved.
 - With one cached image, "Photos + effects" alternates with effects; no image falls
   back to animation. Test both the in-app saver and Android Dream on a supported TV.
+
+## 1.7.5 Hero dashboard and watch picks
+- Hero: focus an app near the bottom. The featured card stays pinned and changes
+  to the focused app; weather sits next to the clock. Turn media preview off:
+  the actual featured card is centered. Try app icons and details hidden/beside/below.
+- Storage figures are actual package data when Android Usage Access permits it;
+  otherwise they are estimated installed APK bytes. Last use may be unknown.
+- Hero sidebar: test Store, System, Bluetooth and Wi-Fi shortcuts using the remote.
+- Recommendations: seven distinct titles where sources provide sufficient data;
+  selected card changes every 2 minutes and batch refreshes after 2 hours
+  while displayed. Next poster and title appear below. TVmaze and Wikidata
+  (with open-license Commons images) require no key; TMDB read token is optional.
+  Availability and free/paid watch options depend on regional provider metadata.
+  Press and hold to copy the title, press once to open a confirmation menu.
+  No video is embedded or played automatically. Enable the widget in other designs.

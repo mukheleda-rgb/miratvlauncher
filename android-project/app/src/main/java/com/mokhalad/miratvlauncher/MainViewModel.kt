@@ -60,6 +60,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val sportsCredential=java.io.File(application.noBackupFilesDir,"sportsdb_key")
     private val _sportsKey=MutableStateFlow(runCatching{sportsCredential.readText()}.getOrDefault(""))
     val sportsKey=_sportsKey.asStateFlow()
+    private val tmdbCredential = java.io.File(application.noBackupFilesDir, "tmdb_read_token")
+    private val _tmdbToken = MutableStateFlow(runCatching { tmdbCredential.readText().trim() }.getOrDefault(""))
+    val tmdbToken = _tmdbToken.asStateFlow()
+    fun setTmdbToken(value: String) {
+        val clean = value.trim()
+        if (clean.isNotEmpty() && !clean.matches(Regex("[A-Za-z0-9_.-]{16,1200}"))) return
+        runCatching {
+            if (clean.isEmpty()) tmdbCredential.delete() else tmdbCredential.writeText(clean)
+        }.onSuccess { _tmdbToken.value = clean }
+    }
+
     fun setSportsKey(key:String){
         val clean=key.trim()
         if(clean.isNotBlank()&&!clean.matches(Regex("[A-Za-z0-9_-]{1,100}")))return
