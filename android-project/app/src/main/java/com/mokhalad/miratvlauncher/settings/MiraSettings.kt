@@ -28,6 +28,7 @@ enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING, ONLIN
 @Serializable enum class AppFocusShape { ROUND, SQUARE }
 @Serializable enum class HomeWidget { MATCHES, PRAYER, NEWS, WEATHER, DEVICE, DATE, MEDIA, RECOMMENDATIONS }
 @Serializable enum class WidgetSide { START, END }
+@Serializable enum class HomeRowAlignment { AUTO, CENTER, LEFT, RIGHT }
 @Serializable enum class NewsSource { BBC_ARABIC, BBC_ENGLISH }
 @Serializable enum class BundledFont(val labelEn: String, val labelAr: String) {
     SYSTEM("System Default", "خط النظام الافتراضي"),
@@ -157,6 +158,9 @@ data class MiraSettings(
     val homeClockSizeSp: Float? = null,
     val compactWidgetWidthDp: Int = 200,
     val compactWidgetHeightDp: Int = 160,
+    val widgetRowAlignment: HomeRowAlignment = HomeRowAlignment.AUTO,
+    val appRowAlignment: HomeRowAlignment = HomeRowAlignment.AUTO,
+    val favoriteRowAlignment: HomeRowAlignment = HomeRowAlignment.AUTO,
     val heroPlaybackPreview: Boolean = false,
     val heroInfoPlacement: HeroInfoPlacement = HeroInfoPlacement.BESIDE,
     val heroRecommendationsEnabled: Boolean = true,

@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import com.mokhalad.miratvlauncher.settings.HomeWidget
+import com.mokhalad.miratvlauncher.settings.HomeRowAlignment
 import com.mokhalad.miratvlauncher.settings.homeBrandCaption
 import com.mokhalad.miratvlauncher.settings.showsRecentHomeApps
 import com.mokhalad.miratvlauncher.settings.HomeDesign
@@ -607,7 +608,8 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
             // Favorites live outside the vertically scrolling grid; horizontal scrolling and inline moving stay intact.
             if(!customDesign && favorites.isNotEmpty()&&"favorites" !in settings.hiddenHomeSections){
                 HomeAppRow(if(ar)"التطبيقات المفضلة" else "Favorites",favorites,settings,palette,viewModel,{onOpenContext(it,"favorites")},
-                    draft?.takeIf{it.section=="favorites"},onDraftChange,onConfirm)
+                    draft?.takeIf{it.section=="favorites"},onDraftChange,onConfirm,
+                    rowAlignment = settings.favoriteRowAlignment)
             }
             // Information and timeline favorites are outside the app scroll container.
             if (timeline && (showFavorites || beforeApps != null)) {
@@ -620,7 +622,8 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
                                 appIconSizeDp = minOf(settings.appIconSizeDp, (pinnedHeight - 66f).coerceAtLeast(24f)))
                             HomeAppRow(if (ar) "المفضلة" else "Favorites", favorites, compact, palette,
                                 viewModel, { onOpenContext(it, "favorites") },
-                                draft?.takeIf { it.section == "favorites" }, onDraftChange, onConfirm)
+                                draft?.takeIf { it.section == "favorites" }, onDraftChange, onConfirm,
+                                rowAlignment = settings.favoriteRowAlignment)
                         }
                     }
                     if (beforeApps != null) Box(Modifier.weight(if (showFavorites) .44f else 1f)) {
@@ -637,7 +640,7 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
                 if (scrollFavorites) item(key = "design-favorites", span = { GridItemSpan(maxLineSpan) }) {
                     HomeAppRow(if (ar) "المفضلة" else "Favorites", favorites, settings, palette, viewModel,
                         { onOpenContext(it, "favorites") }, draft?.takeIf { it.section == "favorites" },
-                        onDraftChange, onConfirm, onAppFocused = onHeroFocus)
+                        onDraftChange, onConfirm, rowAlignment = settings.favoriteRowAlignment, onAppFocused = onHeroFocus)
                 }
                 if (afterFavorites != null) item(key = "design-extra-widgets", span = { GridItemSpan(maxLineSpan) }) {
                     afterFavorites()
@@ -656,7 +659,7 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
                                 HomeAppRow("",apps,settings,palette,viewModel,{onOpenContext(it,"apps")},appDraft,onDraftChange,onConfirm,
                                     channelsByApp=if(draft==null)channelsByApp else emptyMap(),channelViewportHeightDp=channelViewportHeight, onAppFocused = onHeroFocus)
                             }else items(orderedForMove(apps,appDraft),key={"app-"+it.packageName}){app->
-                                Box(Modifier.animateItem().fillMaxWidth().zIndex(if(appDraft?.selectedId==app.packageName)2f else 0f),contentAlignment=Alignment.Center){
+                                Box(Modifier.animateItem().fillMaxWidth().zIndex(if(appDraft?.selectedId==app.packageName)2f else 0f),contentAlignment=homeAppCellAlignment(settings.appRowAlignment)){
                                     if(attachBeside){
                                         Row(Modifier.fillMaxWidth().height(maxOf(tileHeight(settings, true), CHANNEL_CARD_HEIGHT_DP + 12f).dp),
                                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
@@ -724,6 +727,7 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
 private fun HomeAppRow(title:String,apps:List<InstalledTvApp>,settings:MiraSettings,palette:MiraPalette,viewModel:MainViewModel,onContext:(InstalledTvApp)->Unit,
                        draft:InlineMove?=null,onDraftChange:(InlineMove)->Unit={},onConfirm:()->Unit={},
                        channelsByApp:Map<String,List<AppChannel>> = emptyMap(),channelViewportHeightDp:Float=220f,
+                       rowAlignment: HomeRowAlignment = settings.appRowAlignment,
                        onAppFocused: (InstalledTvApp) -> Unit = {}){
     val state=rememberLazyListState()
     LaunchedEffect(draft?.index){
@@ -734,7 +738,7 @@ private fun HomeAppRow(title:String,apps:List<InstalledTvApp>,settings:MiraSetti
         val reserveChannels = draft == null && channelsByApp.isNotEmpty()
         val reservedHeight = appRowHeightDp(tileHeight(settings, false), reserveChannels, channelViewportHeightDp)
         LazyRow(state=state, modifier=Modifier.height(reservedHeight.dp),
-            verticalAlignment=Alignment.Top, horizontalArrangement=Arrangement.spacedBy(settings.itemSpacingDp.dp),
+            verticalAlignment=Alignment.Top, horizontalArrangement=homeRowArrangement(settings.itemSpacingDp.dp, rowAlignment),
             contentPadding=PaddingValues(horizontal=7.dp,vertical=7.dp)){
             items(orderedForMove(apps,draft),key={it.packageName}){app->
                 val owned=channelsByApp[app.packageName].orEmpty()
@@ -844,7 +848,7 @@ private fun AppsManagerSection(settings:MiraSettings,palette:MiraPalette,query:S
             else LazyVerticalGrid(columns=GridCells.Fixed(columns),state=state,modifier=Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement=Arrangement.spacedBy(settings.itemSpacingDp.dp),verticalArrangement=Arrangement.spacedBy(settings.itemSpacingDp.dp),contentPadding=PaddingValues(6.dp)){
                 items(orderedForMove(apps,draft),key={it.packageName}){app->
-                    Box(Modifier.animateItem().fillMaxWidth().zIndex(if(draft?.selectedId==app.packageName)2f else 0f),contentAlignment=Alignment.Center){
+                    Box(Modifier.animateItem().fillMaxWidth().zIndex(if(draft?.selectedId==app.packageName)2f else 0f),contentAlignment=homeAppCellAlignment(settings.appRowAlignment)){
                         TvAppCard(app,settings,palette,viewModel,onOpenContext,if(settings.layoutStyle==AppLayoutStyle.LIST)Modifier.fillMaxWidth()else Modifier.width(tileWidth(settings).dp),
                             listStyle=settings.layoutStyle==AppLayoutStyle.LIST,draft=draft,onDraftChange=onDraftChange,onConfirm=onConfirm)
                     }

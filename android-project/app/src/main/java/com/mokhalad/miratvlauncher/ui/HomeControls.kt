@@ -53,26 +53,40 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Activation is deliberately dispatched on key-up, never on the repeat/down event.
- * This prevents the release belonging to a long press from activating a new dialog button. */
+/** Fire a supported D-pad hold at the shared threshold, not at key release.
+ * A guarded release cannot click a newly opened dialog or another focused card. */
 fun Modifier.remoteReleaseClick(onClick: () -> Unit, onLongClick: () -> Unit): Modifier = composed {
-    var downAt by remember { mutableLongStateOf(-1L) }
+    var pending by remember { mutableStateOf<RemoteHeldPress?>(null) }
     val short by rememberUpdatedState(onClick)
     val long by rememberUpdatedState(onLongClick)
-    this.onFocusChanged { if (!it.hasFocus) downAt = -1L }
+    LaunchedEffect(pending) {
+        val held = pending ?: return@LaunchedEffect
+        delay(REMOTE_LONG_PRESS_MS)
+        if (pending == held) {
+            RemoteHoldReleaseGuard.arm(held)
+            pending = null
+            long()
+        }
+    }
+    this.onFocusChanged { if (!it.hasFocus) pending = null }
         .onPreviewKeyEvent { event ->
             val e = event.nativeKeyEvent
-            if (e.keyCode !in setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A)) return@onPreviewKeyEvent false
+            if (!isRemoteActivationKey(e.keyCode)) return@onPreviewKeyEvent false
+            if (RemoteHoldReleaseGuard.consume(e)) {
+                pending = null
+                return@onPreviewKeyEvent true
+            }
             when (e.action) {
                 KeyEvent.ACTION_DOWN -> {
-                    if (e.repeatCount == 0 || downAt < 0) downAt = e.eventTime
+                    if (e.repeatCount == 0) pending = RemoteHeldPress(e.keyCode, e.deviceId, e.downTime)
                     true
                 }
                 KeyEvent.ACTION_UP -> {
-                    val start = downAt
-                    downAt = -1L
-                    if (start >= 0 && !e.isCanceled) {
-                        if (e.eventTime - start >= 500L) long() else short()
+                    val held = pending
+                    pending = null
+                    if (held != null && held.keyCode == e.keyCode && held.deviceId == e.deviceId && !e.isCanceled) {
+                        // Fallback if rendering blocked the timer until the release.
+                        if (e.eventTime - held.downTime >= REMOTE_LONG_PRESS_MS) long() else short()
                     }
                     true
                 }
@@ -136,7 +150,8 @@ fun FloatingMenu(title: String, palette: MiraPalette, ar: Boolean, onDismiss: ()
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val focus = remember { FocusRequester() }
         LaunchedEffect(Unit) { delay(120); runCatching { focus.requestFocus() } }
-        Box(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 20.dp), contentAlignment = Alignment.TopEnd) {
+        Box(Modifier.fillMaxSize().onPreviewKeyEvent { RemoteHoldReleaseGuard.consume(it.nativeKeyEvent) }
+            .padding(horizontal = 20.dp, vertical = 20.dp), contentAlignment = Alignment.TopEnd) {
             Column(Modifier.widthIn(max = 550.dp).fillMaxWidth(.9f).heightIn(max = 480.dp)
                 .background(palette.surface, RoundedCornerShape(22.dp)).padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {

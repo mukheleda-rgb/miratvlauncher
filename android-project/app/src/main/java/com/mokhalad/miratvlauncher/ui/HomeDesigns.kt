@@ -10,6 +10,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.AbsoluteAlignment
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Brush
@@ -27,6 +29,7 @@ import com.mokhalad.miratvlauncher.settings.activeHomeLayout
 import com.mokhalad.miratvlauncher.settings.resolvedHomeClockSize
 import com.mokhalad.miratvlauncher.settings.HomeDesign
 import com.mokhalad.miratvlauncher.settings.HomeWidget
+import com.mokhalad.miratvlauncher.settings.HomeRowAlignment
 import com.mokhalad.miratvlauncher.settings.MiraSettings
 import com.mokhalad.miratvlauncher.theme.MiraPalette
 
@@ -217,9 +220,23 @@ internal fun reservedWidgetStripHeightDp(cardHeight: Int, verticalPadding: Int):
     cardHeight.coerceAtLeast(0) + verticalPadding.coerceAtLeast(0)
 
 /** Zen centers the entire group when it fits; LazyRow scrolls normally on overflow. */
-internal fun homeWidgetArrangement(design: HomeDesign): Arrangement.Horizontal =
-    if (design == HomeDesign.ZEN) Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
-    else Arrangement.spacedBy(10.dp)
+internal fun homeRowArrangement(gap: Dp, alignment: HomeRowAlignment, autoCenter: Boolean = false): Arrangement.Horizontal =
+    when (alignment) {
+        HomeRowAlignment.CENTER -> Arrangement.spacedBy(gap, Alignment.CenterHorizontally)
+        HomeRowAlignment.LEFT -> Arrangement.spacedBy(gap, AbsoluteAlignment.Left)
+        HomeRowAlignment.RIGHT -> Arrangement.spacedBy(gap, AbsoluteAlignment.Right)
+        HomeRowAlignment.AUTO -> if (autoCenter) Arrangement.spacedBy(gap, Alignment.CenterHorizontally)
+            else Arrangement.spacedBy(gap)
+    }
+
+internal fun homeWidgetArrangement(design: HomeDesign, alignment: HomeRowAlignment = HomeRowAlignment.AUTO): Arrangement.Horizontal =
+    homeRowArrangement(10.dp, alignment, autoCenter = design == HomeDesign.ZEN)
+
+internal fun homeAppCellAlignment(alignment: HomeRowAlignment): Alignment = when (alignment) {
+    HomeRowAlignment.LEFT -> AbsoluteAlignment.CenterLeft
+    HomeRowAlignment.RIGHT -> AbsoluteAlignment.CenterRight
+    else -> Alignment.Center
+}
 
 @Composable
 internal fun HomeDesignWidgetStrip(
@@ -240,7 +257,7 @@ internal fun HomeDesignWidgetStrip(
     }
     LazyRow(
         Modifier.fillMaxWidth().height(reserved), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-        horizontalArrangement = homeWidgetArrangement(settings.homeDesign)
+        horizontalArrangement = homeWidgetArrangement(settings.homeDesign, settings.widgetRowAlignment)
     ) {
         if (weather) item(key = "weather") {
             CompactWidgetCard(settings, palette, heightDp) {
@@ -304,7 +321,7 @@ internal fun BentoIntro(settings: MiraSettings, palette: MiraPalette, ar: Boolea
     onConfigure: (HomeWidget) -> Unit) {
     // Clock, weather, prayer and all enabled cards use identical outer geometry.
     LazyRow(Modifier.fillMaxWidth().height(reservedWidgetStripHeightDp(heightDp, 10).dp), contentPadding = PaddingValues(5.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        horizontalArrangement = homeRowArrangement(8.dp, settings.widgetRowAlignment)) {
         if (settings.showClock) item(key = "clock") {
             CompactWidgetCard(settings, palette, heightDp) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

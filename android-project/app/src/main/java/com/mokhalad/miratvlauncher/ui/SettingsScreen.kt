@@ -236,6 +236,25 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                 settings.compactWidgetHeightDp, 110..340, 10) { n ->
                 update { it.copy(compactWidgetHeightDp = n) }
             }
+            Text(l("محاذاة الصفوف عندما تكون العناصر أقل من عرض الشاشة", "Row alignment when items fit"), color = palette.primary)
+            fun alignmentLabel(value: HomeRowAlignment): String = when (value) {
+                HomeRowAlignment.AUTO -> l("تلقائي", "Auto")
+                HomeRowAlignment.CENTER -> l("وسط", "Center")
+                HomeRowAlignment.RIGHT -> l("يمين", "Right")
+                HomeRowAlignment.LEFT -> l("يسار", "Left")
+            }
+            Text(l("محاذاة الودجت الأفقية", "Widget row alignment"), color = palette.textPrimary)
+            Choices(HomeRowAlignment.entries, settings.widgetRowAlignment, ::alignmentLabel) { value ->
+                update { it.copy(widgetRowAlignment = value) }
+            }
+            Text(l("محاذاة التطبيقات", "App alignment"), color = palette.textPrimary)
+            Choices(HomeRowAlignment.entries, settings.appRowAlignment, ::alignmentLabel) { value ->
+                update { it.copy(appRowAlignment = value) }
+            }
+            Text(l("محاذاة التطبيقات المفضلة", "Favorites alignment"), color = palette.textPrimary)
+            Choices(HomeRowAlignment.entries, settings.favoriteRowAlignment, ::alignmentLabel) { value ->
+                update { it.copy(favoriteRowAlignment = value) }
+            }
             Text(l("ترتيب التطبيقات","App arrangement"),color=palette.textPrimary)
             Choices(AppLayoutStyle.available,settings.activeHomeLayout(),{ layoutLabel(it,isArabic) }) { style -> update { it.withActiveHomeLayout(style) } }
             Text(l("فرز التطبيقات حسب", "Sort apps by"), color = palette.textPrimary)
