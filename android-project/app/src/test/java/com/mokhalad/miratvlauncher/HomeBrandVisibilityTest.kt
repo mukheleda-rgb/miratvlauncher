@@ -17,7 +17,7 @@ class HomeBrandVisibilityTest {
     }
 
     @Test fun hiddenTitlePersistsAcrossAllHomeDesignsWithoutHidingClock() {
-        for (design in HomeDesign.entries) {
+        for (design in HomeDesign.available) {
             val hidden = MiraSettings(homeDesign = design, showMiraTitle = false, showClock = true)
             val restored = Json.decodeFromString<MiraSettings>(Json.encodeToString(hidden)).sanitized()
             assertFalse(restored.showMiraTitle)

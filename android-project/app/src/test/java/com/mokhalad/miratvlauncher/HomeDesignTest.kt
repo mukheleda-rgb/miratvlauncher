@@ -23,7 +23,7 @@ class HomeDesignTest {
     @Test fun designSelectionRoundTripsWithoutChangingOtherSettings() {
         val old = MiraSettings(layoutStyle = AppLayoutStyle.LIST,
             cardWidthDp = 180f, favoritePackages = listOf("example.app"), showAppChannels = true)
-        HomeDesign.entries.forEach { design ->
+        HomeDesign.available.forEach { design ->
             val changed = old.copy(homeDesign = design)
             val restored = json.decodeFromString<MiraSettings>(json.encodeToString(changed)).sanitized()
             assertEquals(design, restored.homeDesign)

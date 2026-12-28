@@ -267,7 +267,8 @@ fun MiraLauncherRoot(
                             if (design in setOf(HomeDesign.MAIN, HomeDesign.TIMELINE, HomeDesign.HERO)) {
                                 Row(verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    HomeDesignClock(settings, palette, clockText, dateText, { widgetConfig = HomeWidget.WEATHER })
+                                    HomeDesignClock(settings, palette, clockText, dateText, { widgetConfig = HomeWidget.WEATHER },
+                                        reserveClockSpace = true)
                                     if (design == HomeDesign.HERO && settings.showWeatherCard)
                                         HeaderWeather(settings, ar, palette) { widgetConfig = HomeWidget.WEATHER }
                                 }
@@ -344,10 +345,10 @@ fun MiraLauncherRoot(
                                 val homeSettings = settings.forHomeDesign()
                                 val favorites = allVisibleApps.filter { it.packageName in settings.favoritePackages }
                                 val beforeApps: (@Composable (Int) -> Unit)? = when (design) {
-                                    HomeDesign.MAIN, HomeDesign.TIMELINE -> if (widgets) ({ height ->
+                                    HomeDesign.MAIN, HomeDesign.TIMELINE -> ({ height ->
                                         HomeDesignWidgetStrip(settings, palette, ar, deviceInfo, sportsKey,
                                             heightDp = height) { widgetConfig = it }
-                                    }) else null
+                                    })
                                     HomeDesign.ZEN -> ({ height ->
                                         ZenIntro(settings, palette, ar, clockText, dateText,
                                             deviceInfo, sportsKey, height) { widgetConfig = it }
@@ -359,7 +360,7 @@ fun MiraLauncherRoot(
                                     else -> null
                                 }
                                 val afterFavorites: (@Composable () -> Unit)? =
-                                    if (design == HomeDesign.HERO && widgets) ({
+                                    if (design == HomeDesign.HERO) ({
                                         HomeDesignWidgetStrip(settings, palette, ar, deviceInfo, sportsKey) { widgetConfig = it }
                                     }) else null
                                 val dashboard: @Composable (Modifier) -> Unit = { modifier ->
@@ -371,19 +372,24 @@ fun MiraLauncherRoot(
                                 when (design) {
                                     HomeDesign.CLASSIC -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                         val widgetFraction = settings.widgetWidthPercent / 100f
-                                        if (widgets && settings.widgetSide == WidgetSide.START)
-                                            HomeWidgets(settings, palette, ar, deviceInfo, Modifier.weight(widgetFraction), sportsKey) { widgetConfig = it }
-                                        dashboard(Modifier.weight(if (widgets) 1f - widgetFraction else 1f))
-                                        if (widgets && settings.widgetSide == WidgetSide.END)
-                                            HomeWidgets(settings, palette, ar, deviceInfo, Modifier.weight(widgetFraction), sportsKey) { widgetConfig = it }
+                                        if (settings.widgetSide == WidgetSide.START) {
+                                            if (widgets) HomeWidgets(settings, palette, ar, deviceInfo, Modifier.weight(widgetFraction), sportsKey) { widgetConfig = it }
+                                            else Spacer(Modifier.weight(widgetFraction).fillMaxHeight())
+                                        }
+                                        dashboard(Modifier.weight(1f - widgetFraction))
+                                        if (settings.widgetSide == WidgetSide.END) {
+                                            if (widgets) HomeWidgets(settings, palette, ar, deviceInfo, Modifier.weight(widgetFraction), sportsKey) { widgetConfig = it }
+                                            else Spacer(Modifier.weight(widgetFraction).fillMaxHeight())
+                                        }
                                     }
                                     HomeDesign.SPLIT -> Row(Modifier.fillMaxSize(),
                                         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                         // The reference puts the information panel at the reading start (right in Arabic).
-                                        val showPanel = widgets || settings.showClock || settings.showWeatherCard
-                                        if (showPanel) Column(
+                                        val showPanelContent = widgets || settings.showClock || settings.showWeatherCard
+                                        Column(
                                             Modifier.weight(.29f).fillMaxHeight()
-                                                .background(palette.surface.copy(alpha = settings.widgetOpacity), RoundedCornerShape(18.dp))
+                                                .then(if (showPanelContent) Modifier.background(
+                                                    palette.surface.copy(alpha = settings.widgetOpacity), RoundedCornerShape(18.dp)) else Modifier)
                                                 .padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             if (settings.showClock || settings.showWeatherCard) BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -404,7 +410,7 @@ fun MiraLauncherRoot(
                                             if (widgets) HomeWidgets(settings, palette, ar, deviceInfo,
                                                 Modifier.weight(1f), sportsKey) { widgetConfig = it }
                                         }
-                                        Column(Modifier.weight(if (showPanel) .71f else 1f),
+                                        Column(Modifier.weight(.71f),
                                             verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                                 Text(if (ar) "التطبيقات" else "Apps", color = palette.primary,

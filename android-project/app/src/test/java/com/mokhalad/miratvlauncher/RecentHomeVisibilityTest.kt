@@ -9,7 +9,7 @@ import org.junit.Test
 
 class RecentHomeVisibilityTest {
     @Test fun recentsVisibilityPersistsAcrossAllDesignsAndPreservesOtherHiddenSections() {
-        for (design in HomeDesign.entries) {
+        for (design in HomeDesign.available) {
             val original = MiraSettings(homeDesign = design, hiddenHomeSections = setOf("favorites"))
             val hidden = original.withRecentHomeAppsVisible(false)
             val restored = Json.decodeFromString<MiraSettings>(Json.encodeToString(hidden)).sanitized()

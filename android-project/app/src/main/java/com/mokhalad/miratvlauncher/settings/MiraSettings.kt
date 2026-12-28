@@ -54,6 +54,17 @@ enum class HomeDesign(val labelAr: String, val labelEn: String) {
     BENTO("و · شبكة المعلومات", "F · Bento");
 
     fun label(ar: Boolean): String = if (ar) labelAr else labelEn
+
+    /** Keep retired enum names readable from older backups, but never offer them again. */
+    fun activeDesign(): HomeDesign = when (this) {
+        TIMELINE -> MAIN
+        BENTO -> SPLIT
+        else -> this
+    }
+
+    companion object {
+        val available = listOf(CLASSIC, MAIN, SPLIT, ZEN, HERO)
+    }
 }
 
 @Serializable
@@ -273,6 +284,12 @@ fun MiraSettings.sanitized(): MiraSettings {
     val defaults = MiraSettings()
     val home = listOf("favorites", "recent", "inputs", "apps", "folders")
     val quick = defaults.quickSettingOrder
+    val activeDesign = homeDesign.activeDesign()
+    val activeLayouts = homeDesignLayouts.filterKeys { it in HomeDesign.available && it != HomeDesign.CLASSIC }
+        .filterValues { it in AppLayoutStyle.available }.toMutableMap()
+    if (homeDesign != activeDesign && activeDesign !in activeLayouts) {
+        homeDesignLayouts[homeDesign]?.takeIf { it in AppLayoutStyle.available }?.let { activeLayouts[activeDesign] = it }
+    }
     return copy(
         version = 4,
         homeClockSizeSp = homeClockSizeSp?.let { safe(it, 16f, 120f, 48f) },
@@ -297,8 +314,8 @@ fun MiraSettings.sanitized(): MiraSettings {
             .filter { it.source == WallpaperSource.GOOGLE_PHOTOS && validScreensaverFile(it) }
             .distinctBy { it.fileName }.take(20),
         layoutStyle = if(layoutStyle == AppLayoutStyle.CARDS) AppLayoutStyle.GRID else layoutStyle,
-        homeDesignLayouts = homeDesignLayouts.filterKeys { it != HomeDesign.CLASSIC }
-            .filterValues { it in AppLayoutStyle.available },
+        homeDesign = activeDesign,
+        homeDesignLayouts = activeLayouts,
         appTileStyle = if(version < 3 && (layoutStyle == AppLayoutStyle.GRID || !showAppCardBackground)) AppTileStyle.ICON else appTileStyle,
         wallpaperMode = if(wallpaperMode in WallpaperMode.available) wallpaperMode else WallpaperMode.SHARED,
         wallpaperUri = if(wallpaperMode == WallpaperMode.PER_SECTION) sectionWallpapers["HOME"] ?: wallpaperUri ?: sectionWallpapers.values.firstOrNull() else wallpaperUri,

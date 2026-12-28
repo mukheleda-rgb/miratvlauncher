@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -69,16 +70,19 @@ internal fun HomeDesignBackdrop(design: HomeDesign, palette: MiraPalette) {
 internal fun HomeDesignClock(
     settings: MiraSettings, palette: MiraPalette, clock: String, date: String,
     onWeather: () -> Unit, modifier: Modifier = Modifier, centered: Boolean = false,
-    includeWeather: Boolean = true, maxClockSp: Float = 120f
+    includeWeather: Boolean = true, maxClockSp: Float = 120f,
+    reserveClockSpace: Boolean = false
 ) {
     val ar = settings.languageCode.startsWith("ar")
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp),
         horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
-        if (settings.showClock) {
-            Text(clock, color = palette.textPrimary,
+        if (settings.showClock || reserveClockSpace) {
+            val hidden = if (settings.showClock) Modifier else Modifier.clearAndSetSemantics { }
+            Text(clock, modifier = hidden, color = if (settings.showClock) palette.textPrimary else Color.Transparent,
                 fontSize = settings.resolvedHomeClockSize().coerceAtMost(maxClockSp).sp,
                 fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(date, color = palette.textSecondary, fontSize = 13.sp, maxLines = 1)
+            Text(date, modifier = hidden, color = if (settings.showClock) palette.textSecondary else Color.Transparent,
+                fontSize = 13.sp, maxLines = 1)
         }
         if (includeWeather && settings.showWeatherCard && settings.homeDesign in setOf(HomeDesign.SPLIT, HomeDesign.ZEN, HomeDesign.BENTO)) {
             HeaderWeather(settings, ar, palette, onWeather)
@@ -91,7 +95,7 @@ internal fun HomeDesignPicker(
     selected: HomeDesign, palette: MiraPalette, ar: Boolean, onSelect: (HomeDesign) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        HomeDesign.entries.chunked(2).forEach { pair ->
+        HomeDesign.available.chunked(2).forEach { pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 pair.forEach { design ->
                     val shape = RoundedCornerShape(10.dp)
@@ -208,6 +212,10 @@ internal fun pinnedWidgetHeightDp(available: Float, requested: Int, design: Home
     return minOf(requested, (available * fraction).toInt().coerceAtLeast(68))
 }
 
+/** Height is identical for visible and empty strips; no focusable placeholders. */
+internal fun reservedWidgetStripHeightDp(cardHeight: Int, verticalPadding: Int): Int =
+    cardHeight.coerceAtLeast(0) + verticalPadding.coerceAtLeast(0)
+
 /** Zen centers the entire group when it fits; LazyRow scrolls normally on overflow. */
 internal fun homeWidgetArrangement(design: HomeDesign): Arrangement.Horizontal =
     if (design == HomeDesign.ZEN) Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
@@ -225,9 +233,13 @@ internal fun HomeDesignWidgetStrip(
                 it == HomeWidget.RECOMMENDATIONS)
     } else emptyList()
     val weather = includeWeather && settings.showWeatherCard
-    if (widgets.isEmpty() && !weather) return
+    val reserved = reservedWidgetStripHeightDp(heightDp, 8).dp
+    if (widgets.isEmpty() && !weather) {
+        Spacer(Modifier.fillMaxWidth().height(reserved))
+        return
+    }
     LazyRow(
-        Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().height(reserved), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
         horizontalArrangement = homeWidgetArrangement(settings.homeDesign)
     ) {
         if (weather) item(key = "weather") {
@@ -279,7 +291,8 @@ internal fun ZenIntro(settings: MiraSettings, palette: MiraPalette, ar: Boolean,
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         HomeDesignClock(settings, palette, clock, date, { onConfigure(HomeWidget.WEATHER) },
-            centered = true, includeWeather = false, maxClockSp = heightDp.toFloat().coerceIn(32f, 96f))
+            centered = true, includeWeather = false, maxClockSp = heightDp.toFloat().coerceIn(32f, 96f),
+            reserveClockSpace = true)
         HomeDesignWidgetStrip(settings, palette, ar, info, sportsKey, heightDp,
             includeWeather = true, onConfigure = onConfigure)
     }
@@ -290,7 +303,7 @@ internal fun BentoIntro(settings: MiraSettings, palette: MiraPalette, ar: Boolea
     date: String, info: DeviceInfoSnapshot, sportsKey: String, heightDp: Int,
     onConfigure: (HomeWidget) -> Unit) {
     // Clock, weather, prayer and all enabled cards use identical outer geometry.
-    LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(5.dp),
+    LazyRow(Modifier.fillMaxWidth().height(reservedWidgetStripHeightDp(heightDp, 10).dp), contentPadding = PaddingValues(5.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (settings.showClock) item(key = "clock") {
             CompactWidgetCard(settings, palette, heightDp) {

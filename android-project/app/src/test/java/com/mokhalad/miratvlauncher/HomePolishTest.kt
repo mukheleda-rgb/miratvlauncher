@@ -48,7 +48,7 @@ class HomePolishTest {
 
     @Test fun newDesignsUseIndependentDefaults() {
         val classic = MiraSettings(layoutStyle = AppLayoutStyle.LIST)
-        assertEquals(7, HomeDesign.entries.size)
+        assertEquals(5, HomeDesign.available.size)
         assertEquals(AppLayoutStyle.GRID, classic.copy(homeDesign = HomeDesign.BENTO).forHomeDesign().layoutStyle)
         assertEquals(AppLayoutStyle.HORIZONTAL_ROWS, classic.copy(homeDesign = HomeDesign.HERO).forHomeDesign().layoutStyle)
         assertEquals(AppLayoutStyle.HORIZONTAL_ROWS, classic.copy(homeDesign = HomeDesign.ZEN).forHomeDesign().layoutStyle)
