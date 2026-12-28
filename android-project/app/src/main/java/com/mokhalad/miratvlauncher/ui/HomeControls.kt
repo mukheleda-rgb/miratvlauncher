@@ -12,6 +12,11 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -79,7 +84,15 @@ fun Modifier.remoteReleaseClick(onClick: () -> Unit, onLongClick: () -> Unit): M
             }
             when (e.action) {
                 KeyEvent.ACTION_DOWN -> {
-                    if (e.repeatCount == 0) pending = RemoteHeldPress(e.keyCode, e.deviceId, e.downTime)
+                    if (e.repeatCount == 0) {
+                        pending = RemoteHeldPress(e.keyCode, e.deviceId, e.downTime)
+                    } else if (e.isLongPress) {
+                        pending?.let { held ->
+                            RemoteHoldReleaseGuard.arm(held)
+                            pending = null
+                            long()
+                        }
+                    }
                     true
                 }
                 KeyEvent.ACTION_UP -> {
@@ -118,12 +131,18 @@ fun TvIconAction(icon: ImageVector, label: String, palette: MiraPalette, onClick
                  modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null,
                  tint: androidx.compose.ui.graphics.Color = palette.textPrimary) {
     val input = if (onLongClick != null) modifier.remoteReleaseClick(onClick, onLongClick) else modifier
+    val tap by rememberUpdatedState(onClick)
+    val hold by rememberUpdatedState(onLongClick)
+    // Explicit touch/air-mouse handling alongside TV remote keys.
+    val touch = if (onLongClick == null) Modifier else Modifier.pointerInput(Unit) {
+        detectTapGestures(onTap = { tap() }, onLongPress = { hold?.invoke() })
+    }
     Surface(onClick = onClick, onLongClick = onLongClick,
         modifier = input.size(if (LocalCompactHeader.current) 31.dp else 40.dp),
         colors = ClickableSurfaceDefaults.colors(containerColor = palette.surface.copy(alpha=LocalButtonOpacity.current), focusedContainerColor = palette.surfaceElevated.copy(alpha = LocalButtonOpacity.current.coerceAtLeast(.12f))),
         border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, palette.focusBorder), shape = CircleShape)),
         shape = ClickableSurfaceDefaults.shape(CircleShape)) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(icon, label, tint = tint, modifier = Modifier.size(if (LocalCompactHeader.current) 17.dp else 21.dp)) }
+        Box(Modifier.fillMaxSize().then(touch), contentAlignment = Alignment.Center) { Icon(icon, label, tint = tint, modifier = Modifier.size(if (LocalCompactHeader.current) 17.dp else 21.dp)) }
     }
 }
 
@@ -174,19 +193,48 @@ fun FloatingMenu(title: String, palette: MiraPalette, ar: Boolean, onDismiss: ()
                 if (window != null && window.callback === callback && original != null) window.callback = original
             }
         }
-        val focus = remember { FocusRequester() }
-        LaunchedEffect(Unit) { delay(120); runCatching { focus.requestFocus() } }
-        Box(Modifier.fillMaxSize().onPreviewKeyEvent { RemoteHoldReleaseGuard.consume(it.nativeKeyEvent) }
-            .padding(horizontal = 20.dp, vertical = 20.dp), contentAlignment = Alignment.TopEnd) {
-            Column(Modifier.widthIn(max = 550.dp).fillMaxWidth(.9f).heightIn(max = 480.dp)
-                .background(palette.surface, RoundedCornerShape(22.dp)).padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, color = palette.primary, fontSize = 20.sp, modifier = Modifier.weight(1f))
-                    TvIconAction(Icons.Default.Close, if (ar) "إغلاق" else "Close", palette, onDismiss, Modifier.focusRequester(focus))
-                }
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        FloatingMenuBody(title, palette, ar, onDismiss, content = content)
+    }
+}
+
+/** Keep the wallpaper menu in the launcher's own window: a remote press
+ * cannot be retargeted to a newly created dialog window during a hold. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun InlineWallpaperMenu(title: String, palette: MiraPalette, ar: Boolean,
+                               onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    BackHandler { onDismiss() }
+    val activation = remember { MenuActivationGate() }
+    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .45f))
+        .pointerInput(Unit) { detectTapGestures(onTap = {}) }
+        .onPreviewKeyEvent { event ->
+            val e = event.nativeKeyEvent
+            RemoteHoldReleaseGuard.consume(e) || (isRemoteActivationKey(e.keyCode) &&
+                activation.consume(RemoteHeldPress(e.keyCode, e.deviceId, e.downTime),
+                    e.action == KeyEvent.ACTION_DOWN, e.action == KeyEvent.ACTION_UP, e.repeatCount))
+        }
+        .focusProperties { exit = { FocusRequester.Cancel } }
+        .focusGroup()) {
+        FloatingMenuBody(title, palette, ar, onDismiss, content = content)
+    }
+}
+
+@Composable
+private fun FloatingMenuBody(title: String, palette: MiraPalette, ar: Boolean,
+                             onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(120); runCatching { focus.requestFocus() } }
+    Box(Modifier.fillMaxSize().onPreviewKeyEvent { RemoteHoldReleaseGuard.consume(it.nativeKeyEvent) }
+        .padding(horizontal = 20.dp, vertical = 20.dp), contentAlignment = Alignment.TopEnd) {
+        Column(Modifier.widthIn(max = 550.dp).fillMaxWidth(.9f).heightIn(max = 480.dp)
+            .background(palette.surface, RoundedCornerShape(22.dp)).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, color = palette.primary, fontSize = 20.sp, modifier = Modifier.weight(1f))
+                TvIconAction(Icons.Default.Close, if (ar) "إغلاق" else "Close", palette, onDismiss, Modifier.focusRequester(focus))
             }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
         }
     }
 }
@@ -302,8 +350,7 @@ fun WallpaperPopup(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vi
         }
     }
     fun l(a: String, e: String) = if (ar) a else e
-    FloatingMenu(l("الخلفيات المتجددة", "Online wallpapers"), palette, ar, onDismiss,
-        dismissOnOutsideClick = false) {
+    InlineWallpaperMenu(l("الخلفيات المتجددة", "Online wallpapers"), palette, ar, onDismiss) {
         val status by viewModel.statusMessage.collectAsStateWithLifecycle()
         if(status!=null)Text(status.orEmpty(),color=palette.textSecondary,fontSize=12.sp)
         Text(l("مصادر مباشرة","Direct sources"),color=palette.primary)

@@ -29,7 +29,7 @@ x, y = str((x1 + x2) // 2), str((y1 + y2) // 2)
 adb("shell", "input", "swipe", x, y, x, y, "900")
 time.sleep(2)
 menu = nodes()
-assert menu_visible(menu), "Wallpaper menu disappeared after long press release"
+assert menu_visible(menu), "Wallpaper menu disappeared or did not open: " + repr([(n.get("text"), n.get("content-desc"), n.get("focused")) for n in menu if n.get("text") or n.get("content-desc")])
 labels = [n.get("text", "") for n in menu]
 assert any("Bing" in t for t in labels), labels
 assert any("Picsum Photos" in t for t in labels), labels
