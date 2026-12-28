@@ -556,6 +556,7 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
         val scrollFavorites = customDesign && !timeline && showFavorites
         val pinnedHeight = pinnedWidgetHeightDp(maxHeight.value, settings.compactWidgetHeightDp,
             settings.homeDesign)
+        val heroPinnedHeight = heroPinnedHeightDp(maxHeight.value, settings.heroInfoPlacement)
         var heroPackage by remember { mutableStateOf<String?>(null) }
         val heroApp = if (settings.homeDesign == HomeDesign.HERO && draft == null && "apps" !in settings.hiddenHomeSections)
             apps.firstOrNull { it.packageName == heroPackage } ?: favorites.firstOrNull { fav -> apps.any { it.packageName == fav.packageName } } ?: apps.firstOrNull()
@@ -609,7 +610,7 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
             } else if (beforeApps != null) beforeApps(pinnedHeight)
             // Featured app is pinned outside the grid; scrolling changes selection, not its geometry.
             if (heroApp != null) HeroFeaturedRow(heroApp, settings, palette, ar, viewModel, storage,
-                heroPinnedHeightDp(maxHeight.value, settings.heroInfoPlacement),
+                heroPinnedHeight,
                 { onOpenContext(it, "apps") })
             LazyVerticalGrid(columns=GridCells.Fixed(columns),state=state,modifier=Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement=Arrangement.spacedBy(gap),verticalArrangement=Arrangement.spacedBy(gap),contentPadding=PaddingValues(horizontal=6.dp,vertical=8.dp)){
