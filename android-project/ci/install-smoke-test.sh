@@ -17,7 +17,10 @@ for spec in "MIRA-TV-Launcher.apk:com.mokhalad.miratvlauncher" "MIRA-TV-Launcher
     adb logcat -d -s AndroidRuntime
     exit 1
   fi
-  if adb logcat -d -s AndroidRuntime | grep -q 'FATAL EXCEPTION'; then
+  # Only a crash of the app under test fails this check. Fresh Google APIs
+  # emulators can log unrelated background-app crashes during boot.
+  crash_log="$(adb logcat -d -s AndroidRuntime)"
+  if grep -Fq "Process: $pkg," <<< "$crash_log"; then
     adb logcat -d -s AndroidRuntime
     exit 1
   fi
