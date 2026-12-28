@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
@@ -192,7 +193,7 @@ fun HeaderWeather(settings:MiraSettings,ar:Boolean,palette:MiraPalette,onConfigu
     }
     val weather=result.value
     val icon=when(weather?.descriptionCode ?: -1){0->Icons.Default.WbSunny;in 51..99->Icons.Default.Grain;else->Icons.Default.Cloud}
-    Surface(onClick=onConfigure,onLongClick=onConfigure,modifier=Modifier.remoteReleaseClick(onConfigure,onConfigure),
+    Surface(onClick=onConfigure,onLongClick=onConfigure,modifier=Modifier.testTag("mira-weather").remoteReleaseClick(onConfigure,onConfigure),
         colors=ClickableSurfaceDefaults.colors(containerColor=androidx.compose.ui.graphics.Color.Transparent,focusedContainerColor=palette.surfaceElevated.copy(alpha=LocalButtonOpacity.current)),
         border=ClickableSurfaceDefaults.border(focusedBorder=Border(BorderStroke(2.dp,palette.focusBorder),shape=RoundedCornerShape(12.dp))),
         shape=ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp))){

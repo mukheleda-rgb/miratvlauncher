@@ -67,6 +67,9 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import com.mokhalad.miratvlauncher.settings.AppTileStyle
@@ -128,6 +131,7 @@ enum class MiraNavDestination(val labelEn: String, val labelAr: String) {
     SETTINGS("Settings", "الإعدادات")
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun MiraLauncherRoot(
     viewModel: MainViewModel,
@@ -258,7 +262,7 @@ fun MiraLauncherRoot(
     val density = LocalDensity.current
     CompositionLocalProvider(LocalButtonOpacity provides settings.buttonOpacity, LocalDensity provides Density(density.density, density.fontScale * settings.bodyFontScale.coerceIn(0.85f, 1.3f))) {
         MiraFontTheme(settings, paletteOverride = palette) {
-            Box(Modifier.fillMaxSize().background(palette.background)) {
+            Box(Modifier.fillMaxSize().background(palette.background).semantics { testTagsAsResourceId = true }) {
                 if (design != HomeDesign.CLASSIC && palette.isDark)
                     HomeDesignBackdrop(design, palette)
                 MiraWallpaper(settings, currentDest, palette)
@@ -266,12 +270,17 @@ fun MiraLauncherRoot(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
                             if (design in setOf(HomeDesign.MAIN, HomeDesign.TIMELINE, HomeDesign.HERO)) {
-                                Row(verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    HomeDesignClock(settings, palette, clockText, dateText, { widgetConfig = HomeWidget.WEATHER },
-                                        reserveClockSpace = true)
-                                    if (design == HomeDesign.HERO && settings.showWeatherCard)
-                                        HeaderWeather(settings, ar, palette) { widgetConfig = HomeWidget.WEATHER }
+                                BoxWithConstraints {
+                                    val clockLimit = if (settings.showWeatherCard)
+                                        (maxWidth.value * .20f).coerceIn(16f, 120f) else 120f
+                                    Row(verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        HomeDesignClock(settings, palette, clockText, dateText,
+                                            { widgetConfig = HomeWidget.WEATHER }, includeWeather = false,
+                                            maxClockSp = clockLimit, reserveClockSpace = true)
+                                        if (settings.showWeatherCard)
+                                            HeaderWeather(settings, ar, palette) { widgetConfig = HomeWidget.WEATHER }
+                                    }
                                 }
                                 settings.homeBrandCaption().takeIf { it.isNotEmpty() }?.let { caption ->
                                     Text(caption, color = palette.textSecondary, fontSize = 10.sp)
@@ -310,10 +319,10 @@ fun MiraLauncherRoot(
                                     if (network.online) (if(ar) "الشبكة متصلة بالإنترنت" else "Internet connected") else (if(ar) "لا يوجد اتصال إنترنت مؤكد" else "No validated internet connection"),
                                     palette, { viewModel.systemActions.openWifiSettings() }, tint = if (network.online) Color(0xFF6DDC9B) else palette.textSecondary)
                             }
-                            if (settings.showWeatherCard && design !in setOf(HomeDesign.SPLIT, HomeDesign.ZEN, HomeDesign.BENTO, HomeDesign.HERO))
+                            if (settings.showWeatherCard && design == HomeDesign.CLASSIC)
                                 HeaderWeather(settings, ar, palette) { widgetConfig = HomeWidget.WEATHER }
                             if (settings.showClock && design == HomeDesign.CLASSIC) Column(horizontalAlignment = Alignment.End) {
-                                Text(clockText, color = palette.textPrimary, fontSize = settings.resolvedHomeClockSize(design).sp, fontWeight = FontWeight.SemiBold)
+                                Text(clockText, modifier = Modifier.testTag("mira-clock"), color = palette.textPrimary, fontSize = settings.resolvedHomeClockSize(design).sp, fontWeight = FontWeight.SemiBold)
                                 Text(dateText, color = palette.textSecondary, fontSize = 10.sp, maxLines = 1)
                             }
                         }
@@ -551,8 +560,10 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
     beforeApps:(@Composable (Int) -> Unit)? = null, afterFavorites:(@Composable () -> Unit)? = null, recentSource: List<InstalledTvApp> = apps,
     storage: com.mokhalad.miratvlauncher.device.StorageSummary? = null) {
     BoxWithConstraints(modifier.fillMaxHeight()) {
-        val columns=homeColumns(settings,maxWidth.value)
+        val columns=homeColumns(settings,(maxWidth.value-12f).coerceAtLeast(1f))
         val rowLayout=settings.layoutStyle==AppLayoutStyle.HORIZONTAL_ROWS
+        val groupedGrid = !rowLayout && settings.layoutStyle != AppLayoutStyle.LIST &&
+            settings.appRowAlignment != HomeRowAlignment.AUTO
         val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
         val context=LocalContext.current
         val channels by produceState<List<AppChannel>?>(null,settings.showAppChannels,apps.map{it.packageName}){
@@ -597,9 +608,9 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
             when(section){"recent"->if(recent.isNotEmpty())1 else 0;"folders"->folders.size;else->0}
         } + 1 + (if (scrollFavorites) 1 else 0) +
             (if (afterFavorites != null) 1 else 0)
-        LaunchedEffect(draft?.section,draft?.index,columns){
+        LaunchedEffect(draft?.section,draft?.index,columns,groupedGrid){
             if(draft?.section=="apps"&&!rowLayout&&draft.index>=0){
-                val target=appStart+draft.index
+                val target=appStart+gridScrollIndex(draft.index, columns, groupedGrid)
                 if(state.layoutInfo.visibleItemsInfo.none{it.index==target})state.scrollToItem(target)
             }
         }
@@ -609,7 +620,7 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
             if(!customDesign && favorites.isNotEmpty()&&"favorites" !in settings.hiddenHomeSections){
                 HomeAppRow(if(ar)"التطبيقات المفضلة" else "Favorites",favorites,settings,palette,viewModel,{onOpenContext(it,"favorites")},
                     draft?.takeIf{it.section=="favorites"},onDraftChange,onConfirm,
-                    rowAlignment = settings.favoriteRowAlignment)
+                    rowAlignment = settings.favoriteRowAlignment, rowTag = "favorite-row")
             }
             // Information and timeline favorites are outside the app scroll container.
             if (timeline && (showFavorites || beforeApps != null)) {
@@ -623,7 +634,7 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
                             HomeAppRow(if (ar) "المفضلة" else "Favorites", favorites, compact, palette,
                                 viewModel, { onOpenContext(it, "favorites") },
                                 draft?.takeIf { it.section == "favorites" }, onDraftChange, onConfirm,
-                                rowAlignment = settings.favoriteRowAlignment)
+                                rowAlignment = settings.favoriteRowAlignment, rowTag = "favorite-row")
                         }
                     }
                     if (beforeApps != null) Box(Modifier.weight(if (showFavorites) .44f else 1f)) {
@@ -640,7 +651,7 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
                 if (scrollFavorites) item(key = "design-favorites", span = { GridItemSpan(maxLineSpan) }) {
                     HomeAppRow(if (ar) "المفضلة" else "Favorites", favorites, settings, palette, viewModel,
                         { onOpenContext(it, "favorites") }, draft?.takeIf { it.section == "favorites" },
-                        onDraftChange, onConfirm, rowAlignment = settings.favoriteRowAlignment, onAppFocused = onHeroFocus)
+                        onDraftChange, onConfirm, rowAlignment = settings.favoriteRowAlignment, onAppFocused = onHeroFocus, rowTag = "favorite-row")
                 }
                 if (afterFavorites != null) item(key = "design-extra-widgets", span = { GridItemSpan(maxLineSpan) }) {
                     afterFavorites()
@@ -658,7 +669,15 @@ private fun HomeDashboardSection(settings:MiraSettings,palette:MiraPalette,apps:
                             if(rowLayout)item(key="all-apps-row",span={GridItemSpan(maxLineSpan)}){
                                 HomeAppRow("",apps,settings,palette,viewModel,{onOpenContext(it,"apps")},appDraft,onDraftChange,onConfirm,
                                     channelsByApp=if(draft==null)channelsByApp else emptyMap(),channelViewportHeightDp=channelViewportHeight, onAppFocused = onHeroFocus)
-                            }else items(orderedForMove(apps,appDraft),key={"app-"+it.packageName}){app->
+                            } else if (groupedGrid) {
+                                orderedForMove(apps, appDraft).chunked(columns).forEachIndexed { rowIndex, rowApps ->
+                                    item(key = "app-grid-row-$rowIndex", span = { GridItemSpan(maxLineSpan) }) {
+                                        AlignedAppGridRow(rowApps, settings, palette, viewModel,
+                                            { onOpenContext(it, "apps") }, appDraft, onDraftChange,
+                                            onConfirm, onHeroFocus, "app-grid-row-$rowIndex")
+                                    }
+                                }
+                            } else items(orderedForMove(apps,appDraft),key={"app-"+it.packageName}){app->
                                 Box(Modifier.animateItem().fillMaxWidth().zIndex(if(appDraft?.selectedId==app.packageName)2f else 0f),contentAlignment=homeAppCellAlignment(settings.appRowAlignment)){
                                     if(attachBeside){
                                         Row(Modifier.fillMaxWidth().height(maxOf(tileHeight(settings, true), CHANNEL_CARD_HEIGHT_DP + 12f).dp),
@@ -728,16 +747,16 @@ private fun HomeAppRow(title:String,apps:List<InstalledTvApp>,settings:MiraSetti
                        draft:InlineMove?=null,onDraftChange:(InlineMove)->Unit={},onConfirm:()->Unit={},
                        channelsByApp:Map<String,List<AppChannel>> = emptyMap(),channelViewportHeightDp:Float=220f,
                        rowAlignment: HomeRowAlignment = settings.appRowAlignment,
-                       onAppFocused: (InstalledTvApp) -> Unit = {}){
+                       onAppFocused: (InstalledTvApp) -> Unit = {}, rowTag: String = "app-row"){
     val state=rememberLazyListState()
     LaunchedEffect(draft?.index){
         if(draft!=null&&draft.index>=0&&state.layoutInfo.visibleItemsInfo.none{it.index==draft.index})state.scrollToItem(draft.index)
     }
-    Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+    Column(Modifier.fillMaxWidth(), verticalArrangement=Arrangement.spacedBy(8.dp)){
         if(title.isNotBlank())Text(title,color=palette.textPrimary,fontSize=16.sp,fontWeight=FontWeight.SemiBold)
         val reserveChannels = draft == null && channelsByApp.isNotEmpty()
         val reservedHeight = appRowHeightDp(tileHeight(settings, false), reserveChannels, channelViewportHeightDp)
-        LazyRow(state=state, modifier=Modifier.height(reservedHeight.dp),
+        LazyRow(state=state, modifier=Modifier.fillMaxWidth().height(reservedHeight.dp).testTag(rowTag),
             verticalAlignment=Alignment.Top, horizontalArrangement=homeRowArrangement(settings.itemSpacingDp.dp, rowAlignment),
             contentPadding=PaddingValues(horizontal=7.dp,vertical=7.dp)){
             items(orderedForMove(apps,draft),key={it.packageName}){app->
@@ -752,6 +771,30 @@ private fun HomeAppRow(title:String,apps:List<InstalledTvApp>,settings:MiraSetti
                     }
                 }else TvAppCard(app,settings,palette,viewModel,onContext,placement,
                     draft=draft,onDraftChange=onDraftChange,onConfirm=onConfirm, onFocused = { onAppFocused(app) })
+            }
+        }
+    }
+}
+
+/** Map the selected application to its lazy row when explicit alignment is used. */
+internal fun gridScrollIndex(index: Int, columns: Int, grouped: Boolean): Int =
+    if (grouped) index / columns.coerceAtLeast(1) else index
+
+@Composable
+private fun AlignedAppGridRow(apps: List<InstalledTvApp>, settings: MiraSettings,
+    palette: MiraPalette, viewModel: MainViewModel, onContext: (InstalledTvApp) -> Unit,
+    draft: InlineMove?, onDraftChange: (InlineMove) -> Unit, onConfirm: () -> Unit,
+    onAppFocused: (InstalledTvApp) -> Unit = {}, rowTag: String) {
+    Row(Modifier.fillMaxWidth().testTag(rowTag),
+        horizontalArrangement = homeRowArrangement(settings.itemSpacingDp.dp, settings.appRowAlignment),
+        verticalAlignment = Alignment.CenterVertically) {
+        apps.forEach { app ->
+            androidx.compose.runtime.key(app.packageName) {
+                TvAppCard(app, settings, palette, viewModel, onContext,
+                    Modifier.width(tileWidth(settings).dp)
+                        .zIndex(if (draft?.selectedId == app.packageName) 2f else 0f),
+                    draft = draft, onDraftChange = onDraftChange, onConfirm = onConfirm,
+                    onFocused = { onAppFocused(app) })
             }
         }
     }
@@ -822,13 +865,18 @@ private fun AppsManagerSection(settings:MiraSettings,palette:MiraPalette,query:S
                                draft:InlineMove?,onDraftChange:(InlineMove)->Unit,onConfirm:()->Unit,onCancel:()->Unit){
     fun l(a:String,e:String)=if(isArabic)a else e
     BoxWithConstraints(Modifier.fillMaxSize()){
-        val columns=homeColumns(settings,maxWidth.value)
+        val columns=homeColumns(settings,(maxWidth.value-12f).coerceAtLeast(1f))
         val isRow=settings.layoutStyle==AppLayoutStyle.HORIZONTAL_ROWS
+        val groupedGrid = !isRow && settings.layoutStyle != AppLayoutStyle.LIST &&
+            settings.appRowAlignment != HomeRowAlignment.AUTO
         val movingColumns=if(isRow)(draft?.order?.size?:1)else columns
         val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
         val state=rememberLazyGridState()
-        LaunchedEffect(draft?.index){
-            if(!isRow&&draft!=null&&draft.index>=0&&state.layoutInfo.visibleItemsInfo.none{it.index==draft.index})state.scrollToItem(draft.index)
+        LaunchedEffect(draft?.index, columns, groupedGrid) {
+            if (!isRow && draft != null && draft.index >= 0) {
+                val target = gridScrollIndex(draft.index, columns, groupedGrid)
+                if (state.layoutInfo.visibleItemsInfo.none { it.index == target }) state.scrollToItem(target)
+            }
         }
         Column(Modifier.fillMaxSize().inlineReorderKeys(draft,movingColumns,rtl,onDraftChange,onConfirm),verticalArrangement=Arrangement.spacedBy(8.dp)){
             if(draft!=null) MoveStatus(draft,isArabic,palette,onConfirm,onCancel)
@@ -847,7 +895,14 @@ private fun AppsManagerSection(settings:MiraSettings,palette:MiraPalette,query:S
             if(isRow)HomeAppRow("",apps,settings,palette,viewModel,onOpenContext,draft,onDraftChange,onConfirm)
             else LazyVerticalGrid(columns=GridCells.Fixed(columns),state=state,modifier=Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement=Arrangement.spacedBy(settings.itemSpacingDp.dp),verticalArrangement=Arrangement.spacedBy(settings.itemSpacingDp.dp),contentPadding=PaddingValues(6.dp)){
-                items(orderedForMove(apps,draft),key={it.packageName}){app->
+                if (groupedGrid) {
+                    orderedForMove(apps, draft).chunked(columns).forEachIndexed { index, rowApps ->
+                        item(key = "manager-grid-row-$index", span = { GridItemSpan(maxLineSpan) }) {
+                            AlignedAppGridRow(rowApps, settings, palette, viewModel, onOpenContext,
+                                draft, onDraftChange, onConfirm, rowTag = "app-grid-row-$index")
+                        }
+                    }
+                } else items(orderedForMove(apps,draft),key={it.packageName}){app->
                     Box(Modifier.animateItem().fillMaxWidth().zIndex(if(draft?.selectedId==app.packageName)2f else 0f),contentAlignment=homeAppCellAlignment(settings.appRowAlignment)){
                         TvAppCard(app,settings,palette,viewModel,onOpenContext,if(settings.layoutStyle==AppLayoutStyle.LIST)Modifier.fillMaxWidth()else Modifier.width(tileWidth(settings).dp),
                             listStyle=settings.layoutStyle==AppLayoutStyle.LIST,draft=draft,onDraftChange=onDraftChange,onConfirm=onConfirm)
@@ -879,7 +934,7 @@ internal fun TvAppCard(app:InstalledTvApp,settings:MiraSettings,palette:MiraPale
     }
     val contextClick:()->Unit={if(draft==null)onOpenContext(app)}
     Surface(onClick=launch,onLongClick=contextClick,
-        modifier=cardModifier.height(tileHeight(settings,listStyle).dp)
+        modifier=cardModifier.height(tileHeight(settings,listStyle).dp).testTag("app-card-" + app.packageName)
             .graphicsLayer{scaleX=scale;scaleY=scale;alpha=opacity}.focusRequester(focus).onFocusChanged {
                 if (it.hasFocus && !focused) onFocused()
                 focused = it.hasFocus

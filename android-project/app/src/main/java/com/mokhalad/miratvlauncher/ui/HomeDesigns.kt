@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
@@ -81,7 +82,7 @@ internal fun HomeDesignClock(
         horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
         if (settings.showClock || reserveClockSpace) {
             val hidden = if (settings.showClock) Modifier else Modifier.clearAndSetSemantics { }
-            Text(clock, modifier = hidden, color = if (settings.showClock) palette.textPrimary else Color.Transparent,
+            Text(clock, modifier = hidden.then(if (settings.showClock) Modifier.testTag("mira-clock") else Modifier), color = if (settings.showClock) palette.textPrimary else Color.Transparent,
                 fontSize = settings.resolvedHomeClockSize().coerceAtMost(maxClockSp).sp,
                 fontWeight = FontWeight.Bold, maxLines = 1)
             Text(date, modifier = hidden, color = if (settings.showClock) palette.textSecondary else Color.Transparent,
@@ -307,11 +308,20 @@ internal fun ZenIntro(settings: MiraSettings, palette: MiraPalette, ar: Boolean,
     onConfigure: (HomeWidget) -> Unit) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        HomeDesignClock(settings, palette, clock, date, { onConfigure(HomeWidget.WEATHER) },
-            centered = true, includeWeather = false, maxClockSp = heightDp.toFloat().coerceIn(32f, 96f),
-            reserveClockSpace = true)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val clockLimit = if (settings.showWeatherCard)
+                minOf(heightDp.toFloat().coerceIn(32f, 96f), (maxWidth.value * .20f).coerceAtLeast(18f))
+                else heightDp.toFloat().coerceIn(32f, 96f)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically) {
+                HomeDesignClock(settings, palette, clock, date, { onConfigure(HomeWidget.WEATHER) },
+                    centered = true, includeWeather = false, maxClockSp = clockLimit, reserveClockSpace = true)
+                if (settings.showWeatherCard)
+                    HeaderWeather(settings, ar, palette) { onConfigure(HomeWidget.WEATHER) }
+            }
+        }
         HomeDesignWidgetStrip(settings, palette, ar, info, sportsKey, heightDp,
-            includeWeather = true, onConfigure = onConfigure)
+            includeWeather = false, onConfigure = onConfigure)
     }
 }
 

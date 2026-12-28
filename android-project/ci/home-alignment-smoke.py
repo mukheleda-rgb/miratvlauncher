@@ -1,0 +1,110 @@
+"""Exercise real launcher layout with deterministic settings on CI debug APK only."""
+import json
+import re
+import shlex
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+PKG = "com.mokhalad.miratvlauncher"
+
+def adb(*args, data=None):
+    return subprocess.check_output(["adb", *args], input=data, timeout=40).decode(errors="replace")
+
+def varint(n):
+    b = bytearray()
+    while n > 127:
+        b.append((n & 127) | 128)
+        n >>= 7
+    b.append(n)
+    return bytes(b)
+
+def field(number, data):
+    # DataStore preferences.proto: map entry = key (1) + Value (2), Value.string (5).
+    return varint((number << 3) | 2) + varint(len(data)) + data
+
+def seed(settings):
+    adb("shell", "am", "force-stop", PKG)
+    value = field(5, json.dumps(settings).encode())
+    payload = field(1, field(1, b"mira_settings_json") + field(2, value))
+    cmd = "mkdir -p files/datastore; cat > files/datastore/mira_tv_settings.preferences_pb"
+    adb("shell", "-T", "run-as", PKG, "sh", "-c", shlex.quote(cmd), data=payload)
+    adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
+    time.sleep(5)
+
+def dump():
+    for _ in range(3):
+        try:
+            adb("shell", "uiautomator", "dump", "/sdcard/mira-layout.xml")
+            return ET.fromstring(adb("shell", "cat", "/sdcard/mira-layout.xml"))
+        except (ET.ParseError, subprocess.SubprocessError):
+            time.sleep(1)
+    raise RuntimeError("Cannot inspect real launcher")
+
+def tag(n):
+    return n.get("resource-id", "").split(":id/")[-1]
+
+def bounds(n):
+    return tuple(map(int, re.findall(r"\d+", n.get("bounds", ""))))
+
+def find(root, name):
+    found = [n for n in root.iter("node") if tag(n) == name]
+    assert len(found) == 1, (name, [(tag(n), n.get("text"), n.get("bounds")) for n in root.iter("node")])
+    return found[0]
+
+def check_alignment(root, row_name, alignment, count):
+    row = find(root, row_name)
+    x1, y1, x2, y2 = bounds(row)
+    cards = [bounds(n) for n in root.iter("node")
+             if tag(n).startswith("app-card-") and y1 <= (bounds(n)[1] + bounds(n)[3]) / 2 <= y2]
+    assert len(cards) == count, (row_name, cards, bounds(row))
+    left, right = min(b[0] for b in cards), max(b[2] for b in cards)
+    tol = max(24, (x2 - x1) * .06)
+    if alignment == "CENTER":
+        assert abs((left + right) / 2 - (x1 + x2) / 2) <= tol, (row_name, alignment, left, right, bounds(row))
+    elif alignment == "LEFT":
+        assert abs(left - x1) <= tol, (row_name, alignment, left, right, bounds(row))
+    else:
+        assert abs(right - x2) <= tol, (row_name, alignment, left, right, bounds(row))
+    print(f"{row_name}: {alignment}, count={count}, cards={left}..{right}, viewport={x1}..{x2}")
+
+def check_weather(root, design):
+    cx1, cy1, cx2, cy2 = bounds(find(root, "mira-clock"))
+    wx1, wy1, wx2, wy2 = bounds(find(root, "mira-weather"))
+    assert cx2 <= wx1 + 3 or wx2 <= cx1 + 3, (design, "weather overlaps clock", bounds(find(root, "mira-clock")), bounds(find(root, "mira-weather")))
+    assert min(cy2, wy2) > max(cy1, wy1), (design, "weather is not beside clock")
+    print(f"{design}: clock and weather are side-by-side")
+
+# All installed launchable packages are emulator fixtures, not user information.
+packages = set()
+for cat in ("LAUNCHER", "LEANBACK_LAUNCHER"):
+    result = adb("shell", "cmd", "package", "query-activities", "--brief",
+                 "-a", "android.intent.action.MAIN", "-c", "android.intent.category." + cat)
+    packages.update(re.findall(r"^\s*([\w.]+)/[^\s]+$", result, re.M))
+candidates = packages - {PKG, PKG + ".compat"}
+assert len(candidates) >= 2, packages
+visible = sorted(candidates)[:2]
+# Start with a clean debug build after release installation/long-press smoke.
+adb("install", "-r", "android-project/app/build/outputs/apk/debug/app-debug.apk")
+base = dict(version=4, languageCode="ar", homeDesign="CLASSIC", widgetsEnabled=False,
+            showClock=True, showWeatherCard=True, disableAllEffects=True, screensaverEnabled=False,
+            showAppChannels=False, cardWidthDp=100, cardHeightDp=80, itemSpacingDp=10,
+            hiddenHomeSections=["recent", "folders", "inputs"], layoutStyle="HORIZONTAL_ROWS",
+            gridColumns=5, heroRecommendationsEnabled=False)
+for count, app, fav in [(1, "CENTER", "CENTER"), (2, "LEFT", "RIGHT"), (2, "RIGHT", "LEFT")]:
+    seed(dict(base, hiddenPackages=sorted(packages - set(visible[:count])),
+              favoritePackages=visible[:count], appRowAlignment=app, favoriteRowAlignment=fav))
+    tree = dump()
+    check_alignment(tree, "app-row", app, count)
+    check_alignment(tree, "favorite-row", fav, count)
+    check_weather(tree, "CLASSIC")
+# In a grid with room for five cards, two remaining apps must center as a group.
+seed(dict(base, layoutStyle="GRID", hiddenHomeSections=["recent", "folders", "inputs", "favorites"],
+          hiddenPackages=sorted(packages - set(visible)), appRowAlignment="CENTER"))
+check_alignment(dump(), "app-grid-row-0", "CENTER", 2)
+for design in ("MAIN", "SPLIT", "ZEN", "HERO"):
+    seed(dict(base, homeDesign=design, hiddenPackages=sorted(packages - set(visible)),
+              hiddenHomeSections=["recent", "folders", "inputs", "favorites"]))
+    check_weather(dump(), design)
+adb("shell", "am", "force-stop", PKG)
+print("ACTUAL APP ROW, GRID AND FIVE CLOCK/WEATHER LAYOUTS PASSED")

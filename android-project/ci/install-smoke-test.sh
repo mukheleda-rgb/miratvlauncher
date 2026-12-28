@@ -27,3 +27,5 @@ for spec in "MIRA-TV-Launcher.apk:com.mokhalad.miratvlauncher" "MIRA-TV-Launcher
   fi
   adb shell am force-stop "$pkg"
 done
+
+python3 android-project/ci/home-alignment-smoke.py

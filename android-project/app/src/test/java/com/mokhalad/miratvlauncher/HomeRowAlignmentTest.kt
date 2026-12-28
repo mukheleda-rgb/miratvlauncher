@@ -5,6 +5,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.mokhalad.miratvlauncher.settings.*
 import com.mokhalad.miratvlauncher.ui.homeRowArrangement
+import com.mokhalad.miratvlauncher.ui.gridScrollIndex
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*
@@ -36,5 +37,11 @@ class HomeRowAlignmentTest {
         assertEquals(HomeRowAlignment.CENTER, restored.widgetRowAlignment)
         assertEquals(HomeRowAlignment.RIGHT, restored.appRowAlignment)
         assertEquals(HomeRowAlignment.LEFT, restored.favoriteRowAlignment)
+    }
+    @Test fun explicitGridRowsScrollToTheCorrectGroupDuringReorder() {
+        assertEquals(0, gridScrollIndex(2, 5, true))
+        assertEquals(1, gridScrollIndex(5, 5, true))
+        assertEquals(2, gridScrollIndex(11, 5, true))
+        assertEquals(11, gridScrollIndex(11, 5, false))
     }
 }
