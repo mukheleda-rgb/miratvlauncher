@@ -10,7 +10,7 @@ import java.time.ZoneId
 
 class Dashboard16Test {
     @Test fun newProvidersDoNotNeedAccountsAndOldSettingsMigrate() {
-        assertEquals(11,WallpaperSource.direct.size)
+        assertEquals(listOf(WallpaperSource.BING, WallpaperSource.PICSUM), WallpaperSource.direct)
         assertTrue(WallpaperSource.direct.all{it.supportsAutomatic()})
         assertFalse(WallpaperSource.PEXELS.supportsAutomatic())
         assertFalse(WallpaperSource.PIXABAY.supportsAutomatic())

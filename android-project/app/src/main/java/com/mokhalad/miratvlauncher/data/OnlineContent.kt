@@ -120,21 +120,12 @@ class OnlineWallpaperRepository(private val context: Context, screensaver: Boole
     }
     suspend fun next(source: WallpaperSource, excludedTitle: String?): OnlineWallpaper = withContext(Dispatchers.IO) {
         val candidates = when (source) {
-            WallpaperSource.NASA_EPIC -> nasaEpic()
             WallpaperSource.BING -> bing()
-            WallpaperSource.NASA_IMAGES -> nasaImages()
             WallpaperSource.PICSUM -> picsum()
-            WallpaperSource.WIKIMEDIA_POTD -> wikimediaPotd()
-            WallpaperSource.COMMONS -> commons()
-            WallpaperSource.OPENVERSE -> openverse()
-            WallpaperSource.ART_INSTITUTE -> artInstitute()
-            WallpaperSource.MET_MUSEUM -> metMuseum()
-            WallpaperSource.CLEVELAND_ART -> clevelandArt()
-            WallpaperSource.LOC_PHOTOS -> locPhotos()
             else -> error("No supported direct image API")
         }.distinctBy { it.title }.let { images ->
             // Dated archives advance in order instead of repeating randomly.
-            if(source==WallpaperSource.BING || source==WallpaperSource.WIKIMEDIA_POTD) {
+            if(source==WallpaperSource.BING) {
                 val start=images.indexOfFirst{it.title==excludedTitle}
                 (images.drop(start+1)+images.take((start+1).coerceAtLeast(0))).filter{it.title!=excludedTitle}
             } else images.filter { it.title != excludedTitle }.shuffled()

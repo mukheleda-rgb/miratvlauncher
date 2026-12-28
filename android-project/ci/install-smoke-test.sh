@@ -22,5 +22,8 @@ for spec in "MIRA-TV-Launcher.apk:com.mokhalad.miratvlauncher" "MIRA-TV-Launcher
     exit 1
   fi
   echo "INSTALL AND LAUNCH PASSED: $pkg"
+  if [ "$pkg" = "com.mokhalad.miratvlauncher" ]; then
+    python3 android-project/ci/wallpaper-menu-smoke.py
+  fi
   adb shell am force-stop "$pkg"
 done

@@ -1,0 +1,40 @@
+"""Verify the real floating menu survives the opening touch long press."""
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+def adb(*args):
+    return subprocess.check_output(["adb", *args], text=True, timeout=30)
+
+def nodes():
+    for _ in range(4):
+        try:
+            adb("shell", "uiautomator", "dump", "/sdcard/mira-wallpaper-test.xml")
+            return list(ET.fromstring(
+                adb("shell", "cat", "/sdcard/mira-wallpaper-test.xml")).iter("node"))
+        except (ET.ParseError, subprocess.SubprocessError):
+            time.sleep(1)
+    raise RuntimeError("Could not inspect launcher UI")
+
+def menu_visible(items):
+    return any(n.get("text") in ("Online wallpapers", "الخلفيات المتجددة") for n in items)
+
+button = next((n for n in nodes() if
+               "long press for options" in n.get("content-desc", "") or
+               "ضغط مطول للإعدادات" in n.get("content-desc", "")), None)
+assert button is not None, "Wallpaper control not found"
+x1, y1, x2, y2 = map(int, re.findall(r"\d+", button.get("bounds", "")))
+x, y = str((x1 + x2) // 2), str((y1 + y2) // 2)
+adb("shell", "input", "swipe", x, y, x, y, "900")
+time.sleep(2)
+menu = nodes()
+assert menu_visible(menu), "Wallpaper menu disappeared after long press release"
+labels = [n.get("text", "") for n in menu]
+assert any("Bing" in t for t in labels), labels
+assert any("Picsum Photos" in t for t in labels), labels
+assert not any("Google Photos" in t or "صور غوغل" in t for t in labels), labels
+adb("shell", "input", "keyevent", "KEYCODE_BACK")
+time.sleep(1)
+assert not menu_visible(nodes()), "Wallpaper menu did not close on Back"
+print("WALLPAPER MENU LONG-PRESS, PROVIDERS AND BACK PASSED")

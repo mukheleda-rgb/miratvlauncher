@@ -41,3 +41,21 @@ internal object RemoteHoldReleaseGuard {
         RemoteHeldPress(event.keyCode, event.deviceId, event.downTime),
         event.action == KeyEvent.ACTION_DOWN, event.action == KeyEvent.ACTION_UP, event.repeatCount)
 }
+
+
+/** Ignore orphan repeats/releases in a newly shown menu until a fresh press
+ * starts in that window. A deliberate new activation still works normally. */
+internal class MenuActivationGate {
+    private val active = mutableSetOf<RemoteHeldPress>()
+
+    fun consume(press: RemoteHeldPress, down: Boolean, released: Boolean, repeat: Int): Boolean {
+        if (down && repeat == 0) {
+            active.removeAll { it.keyCode == press.keyCode && it.deviceId == press.deviceId }
+            active.add(press)
+            return false
+        }
+        if (down) return press !in active
+        if (released) return !active.remove(press)
+        return false
+    }
+}

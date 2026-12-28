@@ -147,6 +147,10 @@ fun MiraScreensaver(
                             .filter { it.isNotBlank() }.joinToString(" · ")))
                     }
                 }
+                // Photos previously imported from Google are local files, not a live source.
+                settings.screensaverGoogleWallpapers.forEach { asset ->
+                    providerRepo.file(asset)?.let { file -> add(SaverPhoto(file, asset.title)) }
+                }
                 settings.screensaverPhotoUris.forEach { raw ->
                     runCatching { Uri.parse(raw).takeIf { it.scheme == "content" } }
                         .getOrNull()?.let { add(SaverPhoto(it)) }

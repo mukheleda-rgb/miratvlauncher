@@ -5,7 +5,6 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
@@ -102,24 +101,6 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                 screensaverWallpaperSource = null)
         }
         else if (uris.isNotEmpty()) message = l("تعذر حفظ إذن الصور", "Could not retain photo permissions")
-    }
-    val saverGooglePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
-        if (uris.isNotEmpty()) viewModel.importScreensaverGooglePhotos(uris)
-    }
-    val saverGoogleFallback = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) viewModel.importScreensaverGooglePhotos(uris)
-    }
-    val googlePhotoSingle = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            viewModel.importProviderImage(uri, WallpaperSource.GOOGLE_PHOTOS)
-            message = l("جاري استيراد الصورة من صور غوغل…", "Importing photo from Google Photos…")
-        }
-    }
-    val googlePhotoMulti = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
-        if (uris.isNotEmpty()) {
-            viewModel.importProviderImages(uris, WallpaperSource.GOOGLE_PHOTOS)
-            message = l("جاري استيراد ${uris.size} صور من صور غوغل…", "Importing ${uris.size} photos from Google Photos…")
-        }
     }
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -349,26 +330,6 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                 else update { it.copy(wallpaperMode = mode) }
             }
             Button(onClick=onWallpaper){Text(l("مصادر الخلفيات المتجددة والمحفوظه","Online & saved wallpapers"))}
-            Text(l("صور غوغل", "Google Photos"), color = palette.textPrimary, fontSize = 13.sp)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    Button(onClick = {
-                        val ok = runCatching { googlePhotoSingle.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }.isSuccess
-                        if (!ok) invokePicker { imagePicker.launch(arrayOf("image/*")) }
-                    }) { Text(l("اختيار من صور غوغل", "Pick from Google Photos")) }
-                }
-                item {
-                    Button(onClick = {
-                        val ok = runCatching { googlePhotoMulti.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }.isSuccess
-                        if (!ok) invokePicker { multiPicker.launch(arrayOf("image/*")) }
-                    }) { Text(l("عدة صور (غوغل)", "Multiple (Google Photos)")) }
-                }
-                item {
-                    Button(onClick = {
-                        if (!openGooglePhotos(context)) message = l("تعذر فتح صور غوغل", "Could not open Google Photos")
-                    }) { Text(l("فتح صور غوغل", "Open Google Photos")) }
-                }
-            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { Button(onClick = { invokePicker { imagePicker.launch(arrayOf("image/*")) } }) { Text(l("اختيار صورة", "Choose image")) } }
                 item { Button(onClick = { invokePicker { multiPicker.launch(arrayOf("image/*")) } }) { Text(l("عدة صور", "Multiple images")) } }
@@ -414,33 +375,10 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                 modifier = Modifier.fillMaxWidth()) {
                 Text((if (saverSource == null) "✓ " else "○ ") + l("الصور المحلية والمحفوظة", "Local & saved photos"))
             }
-            Button(onClick = { viewModel.selectScreensaverSource(WallpaperSource.GOOGLE_PHOTOS) },
-                enabled = !saverLoading, modifier = Modifier.fillMaxWidth()) {
-                Text((if (saverSource == WallpaperSource.GOOGLE_PHOTOS) "✓ " else "○ ") +
-                    l("صور غوغل", "Google Photos"))
-            }
             WallpaperSource.direct.forEach { source ->
                 Button(onClick = { viewModel.selectScreensaverSource(source) }, enabled = !saverLoading,
                     modifier = Modifier.fillMaxWidth()) {
                     Text((if (saverSource == source) "✓ " else "○ ") + source.displayName())
-                }
-            }
-            if (saverSource == WallpaperSource.GOOGLE_PHOTOS) {
-                Button(onClick = {
-                    val picked = runCatching {
-                        saverGooglePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }.isSuccess
-                    if (!picked) invokePicker { saverGoogleFallback.launch(arrayOf("image/*")) }
-                }, enabled = !saverLoading) {
-                    Text(l("اختيار صور غوغل لشاشة التوقف فقط", "Pick Google Photos for screensaver only"))
-                }
-                Text(l("صور غوغل المحفوظة: ${settings.screensaverGoogleWallpapers.size}",
-                    "Saved Google Photos: ${settings.screensaverGoogleWallpapers.size}"), color = palette.textSecondary)
-                if (settings.screensaverGoogleWallpapers.isNotEmpty()) {
-                    Button(onClick = { update { it.copy(screensaverGoogleWallpapers = emptyList()) } },
-                        enabled = !saverLoading) {
-                        Text(l("مسح اختيار صور غوغل لشاشة التوقف", "Clear screensaver Google Photos selection"))
-                    }
                 }
             }
             if (saverSource?.supportsAutomatic() == true) {
@@ -478,6 +416,15 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                     })
                 }
             }
+            settings.screensaverGoogleWallpapers.forEach { asset ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(asset.title, color = palette.textPrimary, modifier = Modifier.weight(1f))
+                    TvIconAction(Icons.Default.DeleteOutline, l("إزالة الصورة", "Remove photo"), palette, {
+                        update { it.copy(screensaverGoogleWallpapers =
+                            it.screensaverGoogleWallpapers.filterNot { item -> item.fileName == asset.fileName }) }
+                    })
+                }
+            }
             val selectable = (listOfNotNull(settings.onlineWallpaper) + settings.savedOnlineWallpapers +
                 settings.screensaverSavedWallpapers).distinctBy { it.fileName }
             if (selectable.isNotEmpty()) {
@@ -496,7 +443,7 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                     }
                 }
             }
-            Button(onClick = { update { it.copy(screensaverPhotoUris = emptyList(), screensaverSavedWallpapers = emptyList()) } }) {
+            Button(onClick = { update { it.copy(screensaverPhotoUris = emptyList(), screensaverSavedWallpapers = emptyList(), screensaverGoogleWallpapers = emptyList()) } }) {
                 Text(l("مسح اختيار صور شاشة التوقف فقط", "Clear screensaver photo selection only"))
             }
             Text(l("نوع التأثير المتحرك", "Animated effect"), color = palette.textPrimary, fontSize = 13.sp)

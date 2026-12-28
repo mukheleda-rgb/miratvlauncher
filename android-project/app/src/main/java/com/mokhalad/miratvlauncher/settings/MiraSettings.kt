@@ -19,7 +19,8 @@ enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING, ONLIN
 
 @Serializable enum class WallpaperSource { COMMONS, OPENVERSE, NASA_EPIC, BING, GOOGLE_PHOTOS, PIKWIZARD, PIXABAY, PEXELS, LIFE_OF_PIX, NASA_IMAGES, ART_INSTITUTE, MET_MUSEUM, PICSUM, CLEVELAND_ART, WIKIMEDIA_POTD, LOC_PHOTOS;
     companion object {
-        val direct = listOf(BING, NASA_EPIC, NASA_IMAGES, PICSUM, WIKIMEDIA_POTD, COMMONS, OPENVERSE, ART_INSTITUTE, MET_MUSEUM, CLEVELAND_ART, LOC_PHOTOS)
+        // Legacy names are retained only to decode saved images and backups.
+        val direct = listOf(BING, PICSUM)
         val available = direct
     }
 }
@@ -219,7 +220,7 @@ data class MiraSettings(
     val hiddenQuickSettings: Set<String> = emptySet(),
     val wallpaperUri: String? = null,
     val wallpaperMode: WallpaperMode = WallpaperMode.SHARED,
-    val onlineWallpaperSource: WallpaperSource = WallpaperSource.NASA_EPIC,
+    val onlineWallpaperSource: WallpaperSource = WallpaperSource.BING,
     val onlineWallpaperIntervalMinutes: Int = 30,
     val onlineWallpaper: OnlineWallpaper? = null,
     val savedOnlineWallpapers: List<OnlineWallpaper> = emptyList(),
@@ -308,7 +309,7 @@ fun MiraSettings.sanitized(): MiraSettings {
             .filter { it.fileName.matches(Regex("wall_[0-9a-f-]+\\.jpg")) }
             .distinctBy { it.fileName }.take(20),
         screensaverWallpaperSource = screensaverWallpaperSource?.takeIf {
-            it in WallpaperSource.direct || it == WallpaperSource.GOOGLE_PHOTOS
+            it in WallpaperSource.direct
         },
         screensaverOnlineIntervalMinutes = screensaverOnlineIntervalMinutes.coerceIn(0, 1440),
         screensaverOnlineWallpapers = screensaverOnlineWallpapers
@@ -415,8 +416,8 @@ private fun validScreensaverFile(asset: OnlineWallpaper): Boolean =
 /** Only explicitly selected provider photos are displayed; home never enters this list. */
 fun MiraSettings.screensaverProviderAssets(): List<OnlineWallpaper> = when (screensaverWallpaperSource) {
     null -> emptyList()
-    WallpaperSource.GOOGLE_PHOTOS -> screensaverGoogleWallpapers
-    else -> screensaverOnlineWallpapers.filter { it.source == screensaverWallpaperSource }
+    in WallpaperSource.direct -> screensaverOnlineWallpapers.filter { it.source == screensaverWallpaperSource }
+    else -> emptyList()
 }
 
 fun MiraSettings.screensaverProviderFiles(): Set<String> =
