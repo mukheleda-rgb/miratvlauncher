@@ -26,9 +26,26 @@ def menu_visible(items):
 # Cold start may finish Activity launch before the first Compose home frame.
 # Wait for the actual control, not a stale dump, and preserve the full assertion.
 button = None
+closed_pixel_anr = False
 deadline = time.monotonic() + 45
 while button is None:
     items = nodes()
+    # Fresh emulator Pixel Launcher can ANR during boot and put a system
+    # dialog over the successfully launched MIRA activity. Dismiss only
+    # that exact unrelated ANR, once, then reassert real MIRA UI.
+    if not closed_pixel_anr and any(
+            n.get("package") == "android" and
+            n.get("text") == "Pixel Launcher isn't responding" for n in items):
+        close = next(n for n in items if n.get("package") == "android"
+                     and n.get("text") == "Close app")
+        a, b, c, d = map(int, re.findall(r"\d+", close.get("bounds", "")))
+        adb("shell", "input", "tap", str((a+c)//2), str((b+d)//2))
+        adb("shell", "am", "start", "-W", "-n",
+            "com.mokhalad.miratvlauncher/.MainActivity")
+        closed_pixel_anr = True
+        print("Dismissed unrelated Pixel Launcher startup ANR; rechecking MIRA")
+        time.sleep(2)
+        continue
     button = next((n for n in items if n.get("content-desc", "") in
                    ("Next wallpaper; long press for options",
                     "خلفية جديدة؛ ضغط مطول للإعدادات")), None)
