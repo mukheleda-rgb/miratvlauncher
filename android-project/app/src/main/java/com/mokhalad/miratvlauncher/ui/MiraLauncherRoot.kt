@@ -140,6 +140,7 @@ fun MiraLauncherRoot(
     lastInteractionMs: Long = 0L,
     onUserActivity: () -> Unit = {}
 ) {
+    val receiverContext = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val apps by viewModel.apps.collectAsStateWithLifecycle()
     val inputs by viewModel.inputs.collectAsStateWithLifecycle()
@@ -311,6 +312,10 @@ fun MiraLauncherRoot(
                                 if (loadingWallpaper) (if(ar) "جاري تحميل خلفية" else "Fetching wallpaper") else (if (ar) "خلفية جديدة؛ ضغط مطول للإعدادات" else "Next wallpaper; long press for options"),
                                 palette, { if (!loadingWallpaper) viewModel.nextWallpaper() }, onLongClick = { popup = "wallpaper" },
                                 tint = if (loadingWallpaper) palette.primary else palette.textPrimary)
+                            TvIconAction(Icons.Default.Cast, if (ar) "استقبال البث" else "Receive stream", palette, {
+                                receiverContext.startActivity(android.content.Intent(receiverContext,
+                                    com.mokhalad.miratvlauncher.streaming.ReceiveStreamActivity::class.java))
+                            })
                             TvIconAction(Icons.Default.SettingsInputHdmi, if(ar) "المصادر" else "Inputs", palette, { popup = "inputs" })
                             TvIconAction(Icons.Default.Settings, if(ar) "الإعدادات" else "Settings", palette, { currentDest = if (currentDest == MiraNavDestination.SETTINGS) MiraNavDestination.HOME else MiraNavDestination.SETTINGS })
                             if (settings.showWifiStatus) {

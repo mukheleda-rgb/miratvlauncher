@@ -13,8 +13,8 @@ android {
         applicationId = "com.mokhalad.miratvlauncher"
         minSdk = 26
         targetSdk = 34
-        versionCode = 25
-        versionName = "1.7.8"
+        versionCode = 26
+        versionName = "1.7.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("en", "ar")
@@ -96,6 +96,9 @@ android {
 }
 
 dependencies {
+    implementation("org.nanohttpd:nanohttpd:2.3.1")
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.lifecycle.runtime.ktx)
