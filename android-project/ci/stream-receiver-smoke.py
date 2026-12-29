@@ -1,5 +1,13 @@
 """Check that the merged receiver is reachable from the real launcher UI."""
+import io
+import json
 import re
+import socket
+import threading
+import urllib.request
+import uuid
+import wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -47,6 +55,156 @@ def open_receiver():
     assert any("MIRA — استقبال البث" in t or "MIRA — Receive stream" in t for t in labels), labels
     assert not any("تعذر بدء الاستقبال" in t or "Unable to start receiver" in t for t in labels), labels
 
+
+def verify_live_stream():
+    # Android emulator forwards host loopback into the guest LAN socket.  The source
+    # URL uses the host alias; the PIN and peer-bound token checks remain active.
+    labels = " ".join(n.get("text", "") for n in ui())
+    endpoint = re.search(r"([0-9.]+):(\d+)\s", labels)
+    pin = re.search(r"(?:Pairing code|رمز الاقتران):\s*(\d{6})", labels)
+    assert endpoint and pin, ("Receiver endpoint/PIN unavailable", labels)
+    guest_port = int(endpoint.group(2))
+    with socket.socket() as reserve:
+        reserve.bind(("127.0.0.1", 0))
+        forwarded_port = reserve.getsockname()[1]
+
+    # Three minutes of generated silent PCM, no downloaded content, codecs or ffmpeg.
+    sample = io.BytesIO()
+    with wave.open(sample, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(8000)
+        wav.writeframes(b"\0" * (8000 * 2 * 180))
+    data = sample.getvalue()
+    media_path = "/media/" + str(uuid.uuid4())
+    state = {"failures": 4, "interrupted": False, "requests": 0}
+    lock = threading.Lock()
+    full_response = threading.Event()
+
+    class Source(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_HEAD(self):
+            self.send_media(False)
+
+        def do_GET(self):
+            self.send_media(True)
+
+        def send_media(self, body):
+            if self.path != media_path:
+                self.send_error(404)
+                return
+            with lock:
+                state["requests"] += 1
+                if body and state["failures"]:
+                    state["failures"] -= 1
+                    self.send_error(503)
+                    return
+                interrupt = body and not state["interrupted"]
+                if interrupt:
+                    state["interrupted"] = True
+            start, end = 0, len(data) - 1
+            range_header = self.headers.get("Range")
+            if range_header:
+                match = re.fullmatch(r"bytes=(\d+)-(\d*)", range_header)
+                if not match:
+                    self.send_error(416)
+                    return
+                start = int(match.group(1))
+                end = min(end, int(match.group(2))) if match.group(2) else end
+                if start > end:
+                    self.send_error(416)
+                    return
+            self.send_response(206 if range_header else 200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            if range_header:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+            self.end_headers()
+            if body:
+                try:
+                    last = min(end + 1, start + 16384) if interrupt else end + 1
+                    if not interrupt:
+                        # Don't wait for the complete 180-second file to fit ExoPlayer's buffer.
+                        first = min(last, start + 16384)
+                        self.wfile.write(data[start:first])
+                        self.wfile.flush()
+                        full_response.set()
+                        self.wfile.write(data[first:last])
+                    else:
+                        self.wfile.write(data[start:last])
+                        self.wfile.flush()
+                        self.connection.shutdown(socket.SHUT_WR)
+                        self.close_connection = True
+                except OSError:
+                    pass
+
+    source = ThreadingHTTPServer(("127.0.0.1", 0), Source)
+    threading.Thread(target=source.serve_forever, daemon=True).start()
+    redirection = f"tcp:{forwarded_port}"
+    token = None
+    try:
+        assert "OK" in adb("emu", "redir", "add", f"{redirection}:{guest_port}")
+        receiver_url = f"http://127.0.0.1:{forwarded_port}"
+
+        def post(path, payload):
+            request = urllib.request.Request(receiver_url + path,
+                data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(request, timeout=15) as response:
+                return json.load(response)
+
+        token = post("/load", {"pin": pin.group(1), "title": "Receiver smoke 180 seconds",
+            "url": f"http://10.0.2.2:{source.server_port}{media_path}",
+            "mime": "audio/wav", "position": 0})["token"]
+
+        def command(name):
+            return post("/control", {"token": token, "command": name})
+
+        assert full_response.wait(75), ("Stream did not recover from local failures", state)
+        time.sleep(3)
+        command("pause")
+        time.sleep(1)
+        slider = find_button(("موضع التشغيل", "Playback position"))
+        assert slider.get("enabled") == "true", slider.attrib
+        assert any(n.get("text") == "3:00" for n in ui()), "Duration missing"
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", slider.get("bounds", "")))
+        # Seek past the reported 1–2-minute stop; no need to spend three wall-clock minutes.
+        adb("shell", "input", "tap", str(x1 + int((x2 - x1) * 0.82)), str((y1 + y2) // 2))
+        time.sleep(2)
+
+        def elapsed_seconds():
+            values = []
+            for n in ui():
+                label = n.get("text", "")
+                match = re.fullmatch(r"(\d+):(\d\d)", label)
+                if match and label != "3:00":
+                    values.append(int(match.group(1)) * 60 + int(match.group(2)))
+            assert values, "Elapsed position missing"
+            return max(values)
+
+        position = elapsed_seconds()
+        assert 125 <= position < 170, ("Seek beyond two minutes failed", position)
+        command("play")
+        time.sleep(4)
+        command("pause")
+        time.sleep(1)
+        assert elapsed_seconds() > position, "Playback did not continue beyond two minutes"
+        command("stop")
+        token = None
+        assert state["failures"] == 0 and state["interrupted"], state
+        print("RECEIVER 180s LOCAL STREAM, TRANSIENT FAILURES, SEEK >2min AND RESUME PASSED")
+    finally:
+        if token is not None:
+            try:
+                command("stop")
+            except Exception:
+                pass
+        source.shutdown()
+        source.server_close()
+        adb("emu", "redir", "del", redirection)
+
 open_receiver()
 find_button(("تشغيل", "Play"))
 find_button(("إيقاف", "Stop"))
@@ -59,6 +217,7 @@ open_receiver()
 tap(find_button(("عرض داخل إطار", "Boxed view")))
 time.sleep(1)
 find_button(("ملء الشاشة", "Full screen"))
+verify_live_stream()
 adb("shell", "input", "keyevent", "KEYCODE_BACK")
 time.sleep(1)
 find_button(("استقبال البث", "Receive stream"))
