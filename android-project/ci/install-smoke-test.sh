@@ -5,10 +5,10 @@ adb wait-for-device
 adb shell getprop ro.build.version.sdk
 # Test upgrading the exact APK delivered to users, with no uninstall or data clear.
 upgrade_first_install=""
-if grep -q 'versionCode = 28$' android-project/app/build.gradle.kts; then
-  echo "8762a8bea418bebf56b0917d983910b037045fe453669be13ea60dd8c3bd6259  previous-apk/MIRA-TV-Launcher.apk" | sha256sum -c -
+if grep -q 'versionCode = 29$' android-project/app/build.gradle.kts; then
+  echo "ffa3576858ebbdc35813a30a62f35dda42b040e18a0cc65a65850feeb6cd4c19  previous-apk/MIRA-TV-Launcher.apk" | sha256sum -c -
   adb install previous-apk/MIRA-TV-Launcher.apk
-  adb shell dumpsys package com.mokhalad.miratvlauncher | grep 'versionCode=27 '
+  adb shell dumpsys package com.mokhalad.miratvlauncher | grep 'versionCode=28 '
   adb shell am start -W -n com.mokhalad.miratvlauncher/.MainActivity
   sleep 4
   upgrade_first_install="$(adb shell dumpsys package com.mokhalad.miratvlauncher | awk '/firstInstallTime=/ && !seen++ {print}' | tr -d '\r' | xargs)"
@@ -20,10 +20,10 @@ for spec in "MIRA-TV-Launcher.apk:com.mokhalad.miratvlauncher" "MIRA-TV-Launcher
   echo "== Installing $apk ($pkg) =="
   adb install -r "$apk"
   if [ "$pkg" = "com.mokhalad.miratvlauncher" ] && [ -n "$upgrade_first_install" ]; then
-    adb shell dumpsys package "$pkg" | grep 'versionCode=28 '
+    adb shell dumpsys package "$pkg" | grep 'versionCode=29 '
     updated_first_install="$(adb shell dumpsys package "$pkg" | awk '/firstInstallTime=/ && !seen++ {print}' | tr -d '\r' | xargs)"
     test "$upgrade_first_install" = "$updated_first_install"
-    echo "DIRECT UPGRADE PASSED: delivered 1.8.0 code27 -> 1.8.1 code28; install identity retained"
+    echo "DIRECT UPGRADE PASSED: delivered 1.8.1 code28 -> 1.8.2 code29; install identity retained"
   fi
   adb shell pm path "$pkg" | grep '^package:'
   adb logcat -c
