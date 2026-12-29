@@ -2,9 +2,8 @@
 import io
 import json
 import re
-import socket
+import http.client
 import threading
-import urllib.request
 import uuid
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,16 +56,40 @@ def open_receiver():
 
 
 def verify_live_stream():
-    # Android emulator forwards host loopback into the guest LAN socket.  The source
-    # URL uses the host alias; the PIN and peer-bound token checks remain active.
+    # The receiver binds its selected LAN interface, which can differ from the
+    # emulator's redirection interface. Connect to that exact guest address.
+    # A guest LAN-bound source relay carries requests to the host test server. Both
+    # control peer and media source therefore retain the receiver's LAN-IP check.
     labels = " ".join(n.get("text", "") for n in ui())
     endpoint = re.search(r"([0-9.]+):(\d+)\s", labels)
     pin = re.search(r"(?:Pairing code|رمز الاقتران):\s*(\d{6})", labels)
     assert endpoint and pin, ("Receiver endpoint/PIN unavailable", labels)
+    guest_ip = endpoint.group(1)
     guest_port = int(endpoint.group(2))
-    with socket.socket() as reserve:
-        reserve.bind(("127.0.0.1", 0))
-        forwarded_port = reserve.getsockname()[1]
+
+    class BytesSocket:
+        def __init__(self, wire):
+            self.wire = wire
+
+        def makefile(self, *_):
+            return io.BytesIO(self.wire)
+
+    def guest_request(port, method, path, payload=None):
+        body = json.dumps(payload).encode() if payload is not None else b""
+        header = (f"{method} {path} HTTP/1.1\r\nHost: {guest_ip}:{port}\r\n"
+                  f"Connection: close\r\nContent-Type: application/json\r\n"
+                  f"Content-Length: {len(body)}\r\n\r\n").encode()
+        result = subprocess.run(
+            ["adb", "shell", "-T", "toybox", "nc", "-4", "-w", "5", "-W", "8",
+             guest_ip, str(port)],
+            input=header + body, capture_output=True, timeout=18,
+        )
+        assert result.stdout.startswith(b"HTTP/"), (
+            f"No HTTP response from guest LAN port {port}", result.stderr.decode(errors="replace")
+        )
+        response = http.client.HTTPResponse(BytesSocket(result.stdout), method=method)
+        response.begin()
+        return response.status, response.read()
 
     # Three minutes of generated silent PCM, no downloaded content, codecs or ffmpeg.
     sample = io.BytesIO()
@@ -143,20 +166,37 @@ def verify_live_stream():
 
     source = ThreadingHTTPServer(("127.0.0.1", 0), Source)
     threading.Thread(target=source.serve_forever, daemon=True).start()
-    redirection = f"tcp:{forwarded_port}"
     token = None
+    reverse_port = 40000 + uuid.uuid4().int % 10000
+    media_port = 50000 + uuid.uuid4().int % 10000
+    relay = None
+    relay_pid = None
+    reverse_active = False
     try:
-        assert "OK" in adb("emu", "redir", "add", f"{redirection}:{guest_port}")
-        receiver_url = f"http://127.0.0.1:{forwarded_port}"
+        adb("reverse", f"tcp:{reverse_port}", f"tcp:{source.server_port}")
+        reverse_active = True
+        # toybox netcat -L executes one child per connection. Bind to the selected
+        # LAN IP rather than exposing the source relay on every guest interface.
+        command_line = (f"echo $$; exec toybox nc -4 -s {guest_ip} -p {media_port} -L "
+                        f"toybox nc -4 127.0.0.1 {reverse_port}")
+        relay = subprocess.Popen(["adb", "shell", "-T", command_line],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        relay_pid = relay.stdout.readline().strip()
+        assert relay_pid.isdigit(), "Cannot start guest media relay"
+        time.sleep(1)
+        assert relay.poll() is None, "Guest media relay stopped"
+        status, _ = guest_request(guest_port, "GET", "/")
+        assert status == 403, ("Expected receiver security rejection", status)
+        status, _ = guest_request(media_port, "HEAD", media_path)
+        assert status == 200, ("Guest media source probe failed", status)
 
         def post(path, payload):
-            request = urllib.request.Request(receiver_url + path,
-                data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(request, timeout=15) as response:
-                return json.load(response)
+            status, body = guest_request(guest_port, "POST", path, payload)
+            assert status == 200, ("Receiver request failed", path, status, body.decode(errors="replace"))
+            return json.loads(body)
 
         token = post("/load", {"pin": pin.group(1), "title": "Receiver smoke 180 seconds",
-            "url": f"http://10.0.2.2:{source.server_port}{media_path}",
+            "url": f"http://{guest_ip}:{media_port}{media_path}",
             "mime": "audio/wav", "position": 0})["token"]
 
         def command(name):
@@ -201,9 +241,19 @@ def verify_live_stream():
                 command("stop")
             except Exception:
                 pass
+        if relay_pid and relay_pid.isdigit():
+            subprocess.run(["adb", "shell", "kill", relay_pid], capture_output=True, timeout=10)
+        if relay is not None:
+            relay.terminate()
+            try:
+                relay.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                relay.kill()
+                relay.communicate()
+        if reverse_active:
+            adb("reverse", "--remove", f"tcp:{reverse_port}")
         source.shutdown()
         source.server_close()
-        adb("emu", "redir", "del", redirection)
 
 open_receiver()
 find_button(("تشغيل", "Play"))
