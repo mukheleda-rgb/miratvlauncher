@@ -79,6 +79,8 @@ import coil.compose.AsyncImage
 import com.mokhalad.miratvlauncher.data.DashboardFeeds
 import com.mokhalad.miratvlauncher.data.Fixture
 import com.mokhalad.miratvlauncher.data.NewsHeadline
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.ExperimentalFoundationApi
 import com.mokhalad.miratvlauncher.data.label
 import com.mokhalad.miratvlauncher.data.OnlineWallpaperRepository
 import com.mokhalad.miratvlauncher.data.ScreensaverWallpaperController
@@ -90,7 +92,7 @@ import com.mokhalad.miratvlauncher.data.PrayerSchedule
 import com.mokhalad.miratvlauncher.data.WeatherSnapshot
 import com.mokhalad.miratvlauncher.data.prayerCountdown
 import com.mokhalad.miratvlauncher.settings.MiraSettings
-import com.mokhalad.miratvlauncher.settings.NewsSource
+import com.mokhalad.miratvlauncher.settings.effectiveNewsSources
 import com.mokhalad.miratvlauncher.settings.ScreensaverEffect
 import com.mokhalad.miratvlauncher.settings.ScreensaverMode
 import com.mokhalad.miratvlauncher.settings.ScreensaverCorner
@@ -235,10 +237,12 @@ fun MiraScreensaver(
     var fixturesError by remember { mutableStateOf(false) }
     var weather by remember { mutableStateOf<WeatherSnapshot?>(null) }
 
-    LaunchedEffect(settings.screensaverShowNews, settings.newsSource) {
+    val newsSources = settings.effectiveNewsSources()
+    LaunchedEffect(settings.screensaverShowNews, newsSources) {
         if (!settings.screensaverShowNews) { news = emptyList(); return@LaunchedEffect }
+        news = emptyList()
         while (true) {
-            try { news = DashboardFeeds.news(settings.newsSource) }
+            try { news = DashboardFeeds.news(newsSources) }
             catch (c: CancellationException) { throw c }
             catch (_: Exception) { }
             delay(20 * 60_000L)
@@ -643,9 +647,8 @@ fun MiraScreensaver(
         if (settings.screensaverShowNews && news.isNotEmpty()) {
             ScreensaverNewsTicker(
                 headlines = news,
-                source = settings.newsSource,
+                rotationSeconds = settings.newsRotationSeconds,
                 opacity = settings.screensaverWidgetOpacity,
-                accent = accent,
                 isArabic = isArabic,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -849,81 +852,45 @@ private fun ScreensaverEffectCanvas(effect: ScreensaverEffect, palette: MiraPale
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ScreensaverNewsTicker(
     headlines: List<NewsHeadline>,
-    source: NewsSource,
+    rotationSeconds: Int,
     opacity: Float,
-    accent: Color,
     isArabic: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val combined = remember(headlines) {
-        headlines.take(10).joinToString("     •     ") { it.title.trim() }
-    }
-    var containerWidth by remember { mutableFloatStateOf(1280f) }
-    var textWidth by remember { mutableFloatStateOf(2400f) }
-    val durationMs = ((textWidth + containerWidth) * 10f).roundToInt().coerceIn(14_000, 90_000)
-    val transition = rememberInfiniteTransition(label = "news-ticker")
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = durationMs, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "scroll"
-    )
-
+    val index = rotatingNewsIndex(headlines, rotationSeconds)
+    val item = headlines.getOrNull(index) ?: return
+    val categoryColor = newsCategoryColor(item.category, true)
     Row(
-        modifier = modifier
-            .background(Color(0xFF040914).copy(alpha = opacity))
+        modifier = modifier.background(Color(0xFF040914).copy(alpha = opacity))
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(accent.copy(alpha = 0.2f))
+            modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                .background(categoryColor.copy(alpha = 0.2f))
                 .padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(Icons.Default.Newspaper, null, tint = accent, modifier = Modifier.size(16.dp))
-            Text(
-                text = source.label(isArabic),
-                color = Color(0xFFF8FAFC),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1
-            )
+            Icon(Icons.Default.Newspaper, null, tint = categoryColor, modifier = Modifier.size(16.dp))
+            Text(item.category.label(isArabic), color = categoryColor, fontSize = 12.sp,
+                fontWeight = FontWeight.Bold, maxLines = 1)
         }
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .clipToBounds()
-                .onSizeChanged { containerWidth = it.width.toFloat().coerceAtLeast(1f) },
-            contentAlignment = Alignment.CenterStart
-        ) {
-            val totalDistance = containerWidth + textWidth
-            val offsetX = if (isArabic) {
-                // Scroll right -> left visually for natural Arabic reading flow.
-                -containerWidth + progress * totalDistance
-            } else {
-                containerWidth - progress * totalDistance
-            }
-            Text(
-                text = combined,
-                color = Color(0xFFF1F5F9),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier
-                    .onSizeChanged { textWidth = it.width.toFloat().coerceAtLeast(1f) }
-                    .graphicsLayer { translationX = offsetX }
-            )
-        }
+        Text(item.source.label(isArabic), color = Color(0xFFCBD5E1), fontSize = 12.sp, maxLines = 1)
+        Text(
+            text = item.title,
+            color = categoryColor,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
+        )
+        Text("${index + 1}/${headlines.size}", color = categoryColor, fontSize = 11.sp)
     }
 }

@@ -1,6 +1,9 @@
 package com.mokhalad.miratvlauncher.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -168,19 +171,83 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
     }}
     Text(if (ar) "AlAdhan · توقيت محسوب وقد يختلف محلياً" else "AlAdhan · calculated, may differ locally", color = palette.textSecondary, fontSize = 10.sp)
 }
-@Composable private fun NewsWidget(settings: MiraSettings, ar: Boolean, palette: MiraPalette, compact:Boolean=false) {
-    val context = LocalContext.current
-    var failed by remember { mutableStateOf(false) }
-    val result = rememberFeed(settings.newsSource, 20 * 60_000L) { DashboardFeeds.news(settings.newsSource) }
-    FeedNotice(result, ar, palette)
-    result.value.orEmpty().take(if(compact) 1 else 4).forEach { news ->
-        Surface(onClick = { failed = !openWeb(context, news.link) }, colors = ClickableSurfaceDefaults.colors(containerColor = palette.surfaceElevated.copy(alpha=.38f), focusedContainerColor = palette.surfaceElevated),
-            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)), border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp,palette.focusBorder), shape=RoundedCornerShape(8.dp)))) {
-            Text(news.title, color=palette.textPrimary, fontSize=12.sp, maxLines=3, overflow=TextOverflow.Ellipsis, modifier=Modifier.fillMaxWidth().padding(8.dp))
+/** Stable, readable category colors in both appearance modes. */
+internal fun newsCategoryColor(category: NewsCategory, dark: Boolean): Color = when (category) {
+    NewsCategory.SPORT -> if (dark) Color(0xFF86E5A0) else Color(0xFF176637)
+    NewsCategory.ECONOMY -> if (dark) Color(0xFFFFD16C) else Color(0xFF805100)
+    NewsCategory.TECHNOLOGY -> if (dark) Color(0xFF82CCFF) else Color(0xFF155D90)
+    NewsCategory.HEALTH -> if (dark) Color(0xFFFFA4B3) else Color(0xFFA12746)
+    NewsCategory.CULTURE -> if (dark) Color(0xFFD3B7FF) else Color(0xFF6C3EAA)
+    NewsCategory.WORLD -> if (dark) Color(0xFFFFAC85) else Color(0xFF9A3A17)
+    NewsCategory.GENERAL -> if (dark) Color(0xFFADE1DF) else Color(0xFF275E60)
+}
+
+@Composable
+internal fun rotatingNewsIndex(headlines: List<NewsHeadline>, seconds: Int): Int {
+    // Keep the current position across transient refreshes; reset only when the queue changes.
+    var index by remember(headlines) { mutableIntStateOf(0) }
+    LaunchedEffect(headlines, seconds) {
+        if (headlines.size < 2) return@LaunchedEffect
+        while (true) {
+            delay(seconds.coerceIn(5, 60) * 1000L)
+            index = newsIndex(index, headlines.size)
         }
     }
-    if (failed) Text(if(ar) "لا يوجد متصفح لفتح الخبر" else "No browser available", color = palette.textSecondary, fontSize = 11.sp)
-    Text("${settings.newsSource.label(ar)} · RSS", color=palette.textSecondary,fontSize=10.sp)
+    return index
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable private fun NewsWidget(settings: MiraSettings, ar: Boolean, palette: MiraPalette, compact: Boolean = false) {
+    val context = LocalContext.current
+    var failed by remember { mutableStateOf(false) }
+    val sources = settings.effectiveNewsSources()
+    val result = rememberFeed(sources, 20 * 60_000L) { DashboardFeeds.news(sources) }
+    FeedNotice(result, ar, palette)
+    val headlines = result.value.orEmpty()
+    val index = rotatingNewsIndex(headlines, settings.newsRotationSeconds)
+    val news = headlines.getOrNull(index)
+    if (news != null) {
+        val accent = newsCategoryColor(news.category, palette.isDark)
+        val ticker = settings.newsDisplayMode == NewsDisplayMode.TICKER
+        Surface(
+            onClick = { failed = !openWeb(context, news.link) },
+            modifier = Modifier.fillMaxWidth().testTag("news-rotating-card"),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = palette.surfaceElevated.copy(alpha = .38f),
+                focusedContainerColor = palette.surfaceElevated
+            ),
+            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+            border = ClickableSurfaceDefaults.border(
+                focusedBorder = Border(BorderStroke(2.dp, palette.focusBorder), shape = RoundedCornerShape(8.dp))
+            )
+        ) {
+            Column(Modifier.fillMaxWidth().padding(if (compact) 5.dp else 9.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(Modifier.size(7.dp).background(accent, RoundedCornerShape(8.dp)))
+                    Text(news.category.label(ar), color = accent, fontSize = 10.sp, maxLines = 1)
+                    Text(news.source.label(ar), color = palette.textSecondary,
+                        fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (!compact) Text("${index + 1}/${headlines.size}", color = palette.textSecondary, fontSize = 10.sp)
+                }
+                Text(news.title, color = accent,
+                    fontSize = if (compact) 12.sp else 14.sp,
+                    maxLines = if (ticker) 1 else if (compact) 2 else 3,
+                    overflow = if (ticker) TextOverflow.Clip else TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().testTag("news-current-headline")
+                        .then(if (ticker) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier))
+                if (!compact) {
+                    LinearProgressIndicator(
+                        progress = { (index + 1).toFloat() / headlines.size },
+                        color = accent, trackColor = palette.surfaceElevated,
+                        modifier = Modifier.fillMaxWidth().height(2.dp)
+                    )
+                }
+            }
+        }
+    }
+    if (failed) Text(if (ar) "لا يوجد متصفح لفتح الخبر" else "No browser available",
+        color = palette.textSecondary, fontSize = 11.sp)
 }
 @Composable
 private fun TeamBadge(url:String){
@@ -331,8 +398,34 @@ fun WidgetSettingsPanel(id: HomeWidget, settings: MiraSettings, palette: MiraPal
             }
             Button(onClick={viewModel.updateSettings{it.copy(prayerSchool=1-it.prayerSchool)}}){Text(if(settings.prayerSchool==0) l("العصر: قياسي","Asr: standard") else l("العصر: حنفي","Asr: Hanafi"))}
         }
-        if(id==HomeWidget.NEWS) NewsSource.entries.sortedBy { it.name.endsWith("ENGLISH") }.forEach { source ->
-            Button(onClick={viewModel.updateSettings{it.copy(newsSource=source)}}){Text((if(settings.newsSource==source)"✓ " else "")+source.label(ar))}
+        if (id == HomeWidget.NEWS) {
+            Text(l("طريقة عرض الأخبار", "News display"), color = palette.primary)
+            Choices(NewsDisplayMode.entries, settings.newsDisplayMode, { mode ->
+                if (mode == NewsDisplayMode.CARDS) l("بطاقات متغيرة", "Rotating cards")
+                else l("شريط متحرك", "Scrolling ticker")
+            }) { mode -> viewModel.updateSettings { it.copy(newsDisplayMode = mode) } }
+            NumberControl(l("مدة عرض الخبر بالثواني", "Seconds per headline"),
+                settings.newsRotationSeconds, 5..60, 5) { seconds ->
+                viewModel.updateSettings { it.copy(newsRotationSeconds = seconds) }
+            }
+            val selected = settings.effectiveNewsSources()
+            Text(l("مصادر الأخبار (اختيار متعدد)", "News sources (multiple selection)") +
+                " (${selected.size})", color = palette.primary)
+            NewsSource.entries.sortedWith(compareBy<NewsSource> { it.name.endsWith("ENGLISH") }
+                .thenBy { it.ordinal }).forEach { source ->
+                val chosen = source in selected
+                Button(onClick = {
+                    viewModel.updateSettings { current ->
+                        val active = current.effectiveNewsSources()
+                        val updated = if (source in active) active - source else active + source
+                        if (updated.isEmpty()) current else current.copy(newsSources = updated)
+                    }
+                }, enabled = !chosen || selected.size > 1, modifier = Modifier.fillMaxWidth()) {
+                    Text(source.label(ar), Modifier.weight(1f))
+                    Icon(if (chosen) Icons.Default.Check else Icons.Default.Add,
+                        if (chosen) l("محدد", "Selected") else l("إضافة", "Add"))
+                }
+            }
         }
         Button(onClick={viewModel.updateSettings{if(id==HomeWidget.WEATHER)it.copy(showWeatherCard=false)else it.copy(visibleWidgets=it.visibleWidgets-id)};onDismiss()}){Text(if(id==HomeWidget.WEATHER)l("إخفاء الطقس","Hide weather")else l("إخفاء هذه الودجت","Hide this widget"))}
     }

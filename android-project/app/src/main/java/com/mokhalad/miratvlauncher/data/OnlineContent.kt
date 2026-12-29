@@ -327,7 +327,73 @@ fun prayerCountdown(schedule: List<ScheduledPrayer>, now: ZonedDateTime): Prayer
 }
 data class SportsLeague(val id:String,val name:String,val alternate:String="")
 data class DetectedCity(val city:String,val country:String)
-data class NewsHeadline(val title: String, val link: String)
+enum class NewsCategory { GENERAL, SPORT, ECONOMY, TECHNOLOGY, HEALTH, CULTURE, WORLD }
+
+data class NewsHeadline(
+    val title: String,
+    val link: String,
+    val source: NewsSource = NewsSource.BBC_ARABIC,
+    val category: NewsCategory = NewsCategory.GENERAL
+)
+
+fun NewsCategory.label(ar: Boolean): String = when (this) {
+    NewsCategory.GENERAL -> if (ar) "عام" else "General"
+    NewsCategory.SPORT -> if (ar) "رياضة" else "Sports"
+    NewsCategory.ECONOMY -> if (ar) "اقتصاد" else "Economy"
+    NewsCategory.TECHNOLOGY -> if (ar) "تقنية وعلوم" else "Tech & science"
+    NewsCategory.HEALTH -> if (ar) "صحة" else "Health"
+    NewsCategory.CULTURE -> if (ar) "ثقافة وفنون" else "Culture"
+    NewsCategory.WORLD -> if (ar) "عالم وسياسة" else "World"
+}
+
+internal fun NewsSource.section(): NewsCategory? = when (this) {
+    NewsSource.FRANCE24_SPORT_ARABIC, NewsSource.BBC_SPORT_ENGLISH,
+    NewsSource.FRANCE24_SPORT_ENGLISH -> NewsCategory.SPORT
+    NewsSource.FRANCE24_ECONOMY_ARABIC, NewsSource.BBC_BUSINESS_ENGLISH,
+    NewsSource.FRANCE24_BUSINESS_ENGLISH -> NewsCategory.ECONOMY
+    NewsSource.BBC_TECH_ENGLISH -> NewsCategory.TECHNOLOGY
+    NewsSource.BBC_HEALTH_ENGLISH -> NewsCategory.HEALTH
+    NewsSource.FRANCE24_CULTURE_ARABIC, NewsSource.BBC_CULTURE_ENGLISH -> NewsCategory.CULTURE
+    NewsSource.BBC_ENGLISH -> NewsCategory.WORLD
+    else -> null
+}
+
+/** Prefer a provider's actual section and RSS metadata; fall back to conservative title/path cues. */
+internal fun newsCategory(source: NewsSource, metadata: String, title: String, url: String): NewsCategory {
+    source.section()?.let { return it }
+    val value = (metadata + " " + title + " " + runCatching { java.net.URI(url).path }.getOrDefault(""))
+        .lowercase(java.util.Locale.ROOT)
+    fun matches(pattern: String) = Regex(pattern, RegexOption.IGNORE_CASE).containsMatchIn(value)
+    return when {
+        matches("رياض[ةي]|كرة القدم|كأس العالم|الدوري|مباراة|بطولة|\\b(sport|sports|football|soccer|tennis|olympics)\\b") -> NewsCategory.SPORT
+        matches("اقتصاد|البورصة|الأسهم|النفط|التضخم|أسعار|\\b(business|economy|economic|finance|inflation|markets|stocks)\\b") -> NewsCategory.ECONOMY
+        matches("تكنولوجيا|تقني[ةا]|الذكاء الاصطناعي|الفضاء|\\b(technology|tech|science|artificial intelligence|space)\\b") -> NewsCategory.TECHNOLOGY
+        matches("الصحة|صحي[ةا]|مستشفى|لقاح|\\b(health|medicine|medical|vaccine)\\b") -> NewsCategory.HEALTH
+        matches("ثقاف[ةي]|سينما|فنون|مهرجان|\\b(culture|arts|entertainment|cinema|film)\\b") -> NewsCategory.CULTURE
+        matches("سياس[ةي]|انتخابات|دبلوماس|\\b(world|politics|election|diplomacy)\\b") -> NewsCategory.WORLD
+        else -> NewsCategory.GENERAL
+    }
+}
+
+/** Interleave sources so smaller feeds appear before the larger feed exhausts its headlines. */
+internal fun mergeNewsFeeds(groups: List<List<NewsHeadline>>): List<NewsHeadline> {
+    val links = mutableSetOf<String>()
+    val titles = mutableSetOf<String>()
+    return buildList {
+        repeat(groups.maxOfOrNull { it.size } ?: 0) { index ->
+            groups.forEach { group ->
+                group.getOrNull(index)?.let { item ->
+                    val normalized = item.title.trim().lowercase(java.util.Locale.ROOT)
+                    if (links.add(item.link.substringBefore('#')) && titles.add(normalized)) add(item)
+                }
+            }
+        }
+    }
+}
+
+internal fun newsIndex(current: Int, count: Int, advance: Int = 1): Int =
+    if (count <= 0) 0 else Math.floorMod(current + advance, count)
+
 
 fun NewsSource.label(ar: Boolean): String = when (this) {
     NewsSource.BBC_ARABIC -> "BBC عربي"
@@ -338,6 +404,16 @@ fun NewsSource.label(ar: Boolean): String = when (this) {
     NewsSource.DW_ARABIC -> if (ar) "دويتشه فيله" else "DW Arabic"
     NewsSource.AL_JAZEERA_ENGLISH -> "Al Jazeera English"
     NewsSource.DW_ENGLISH -> "DW English"
+    NewsSource.FRANCE24_SPORT_ARABIC -> if (ar) "فرانس 24 · الرياضة" else "France 24 Sports (AR)"
+    NewsSource.FRANCE24_ECONOMY_ARABIC -> if (ar) "فرانس 24 · الاقتصاد" else "France 24 Economy (AR)"
+    NewsSource.FRANCE24_CULTURE_ARABIC -> if (ar) "فرانس 24 · الثقافة" else "France 24 Culture (AR)"
+    NewsSource.BBC_SPORT_ENGLISH -> "BBC Sport"
+    NewsSource.BBC_BUSINESS_ENGLISH -> "BBC Business"
+    NewsSource.BBC_TECH_ENGLISH -> "BBC Technology"
+    NewsSource.BBC_HEALTH_ENGLISH -> "BBC Health"
+    NewsSource.BBC_CULTURE_ENGLISH -> "BBC Culture"
+    NewsSource.FRANCE24_SPORT_ENGLISH -> "France 24 Sport"
+    NewsSource.FRANCE24_BUSINESS_ENGLISH -> "France 24 Business & Tech"
 }
 
 internal fun NewsSource.rssAddress(): String = when (this) {
@@ -349,14 +425,26 @@ internal fun NewsSource.rssAddress(): String = when (this) {
     NewsSource.DW_ARABIC -> "https://rss.dw.com/rdf/rss-ar-all"
     NewsSource.AL_JAZEERA_ENGLISH -> "https://www.aljazeera.com/xml/rss/all.xml"
     NewsSource.DW_ENGLISH -> "https://rss.dw.com/rdf/rss-en-all"
+    NewsSource.FRANCE24_SPORT_ARABIC -> "https://www.france24.com/ar/%D8%B1%D9%8A%D8%A7%D8%B6%D8%A9/rss"
+    NewsSource.FRANCE24_ECONOMY_ARABIC -> "https://www.france24.com/ar/%D8%A7%D9%82%D8%AA%D8%B5%D8%A7%D8%AF/rss"
+    NewsSource.FRANCE24_CULTURE_ARABIC -> "https://www.france24.com/ar/%D8%AB%D9%82%D8%A7%D9%81%D8%A9/rss"
+    NewsSource.BBC_SPORT_ENGLISH -> "https://feeds.bbci.co.uk/sport/rss.xml"
+    NewsSource.BBC_BUSINESS_ENGLISH -> "https://feeds.bbci.co.uk/news/business/rss.xml"
+    NewsSource.BBC_TECH_ENGLISH -> "https://feeds.bbci.co.uk/news/technology/rss.xml"
+    NewsSource.BBC_HEALTH_ENGLISH -> "https://feeds.bbci.co.uk/news/health/rss.xml"
+    NewsSource.BBC_CULTURE_ENGLISH -> "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml"
+    NewsSource.FRANCE24_SPORT_ENGLISH -> "https://www.france24.com/en/sport/rss"
+    NewsSource.FRANCE24_BUSINESS_ENGLISH -> "https://www.france24.com/en/business-tech/rss"
 }
 
-internal fun rssHeadline(title: String, link: String): NewsHeadline? {
+internal fun rssHeadline(
+    title: String, link: String, source: NewsSource = NewsSource.BBC_ARABIC, metadata: String = ""
+): NewsHeadline? {
     val heading = title.trim().take(250)
     val address = link.trim()
     val url = runCatching { URL(address) }.getOrNull() ?: return null
     return if (heading.isNotBlank() && url.protocol == "https" && url.userInfo == null && url.host.isNotBlank()) {
-        NewsHeadline(heading, address)
+        NewsHeadline(heading, address, source, newsCategory(source, metadata, heading, address))
     } else null
 }
 
@@ -520,6 +608,7 @@ object DashboardFeeds {
         var itemDepth = -1
         var title = ""
         var link = ""
+        var category = ""
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT && result.size < 12) {
             if (event == XmlPullParser.START_TAG) {
@@ -527,15 +616,17 @@ object DashboardFeeds {
                     itemDepth = parser.depth
                     title = ""
                     link = ""
+                    category = ""
                 } else if (itemDepth >= 0 && parser.depth == itemDepth + 1) {
                     when (parser.name) {
                         "title" -> title = parser.nextText()
                         "link" -> link = parser.nextText()
+                        "category" -> category += " " + parser.nextText().take(200)
                     }
                 }
             }
             if (event == XmlPullParser.END_TAG && parser.name == "item" && parser.depth == itemDepth) {
-                rssHeadline(title, link)?.let { headline ->
+                rssHeadline(title, link, source, category)?.let { headline ->
                     if (result.none { it.link == headline.link }) result += headline
                 }
                 itemDepth = -1
@@ -545,6 +636,32 @@ object DashboardFeeds {
         require(result.isNotEmpty()) { "No headlines returned" }
         result
     }
+    private val newsCache = mutableMapOf<NewsSource, Pair<Long, List<NewsHeadline>>>()
+    private val newsGate = Semaphore(4)
+
+    /** Independent providers: a failed feed never hides the other selected feeds. */
+    suspend fun news(sources: Set<NewsSource>): List<NewsHeadline> = coroutineScope {
+        val now = System.currentTimeMillis()
+        val groups = sources.sortedBy { it.ordinal }.map { source ->
+            async {
+                val cached = synchronized(newsCache) { newsCache[source] }
+                if (cached != null && now - cached.first < 20 * 60_000L) cached.second
+                else newsGate.withPermit {
+                    try {
+                        news(source).also { items ->
+                            synchronized(newsCache) { newsCache[source] = System.currentTimeMillis() to items }
+                        }
+                    } catch (c: CancellationException) { throw c }
+                    catch (e: Exception) {
+                        android.util.Log.w("MiraNews", "RSS unavailable: ${source.name}", e)
+                        cached?.takeIf { now - it.first < 24 * 60 * 60_000L }?.second.orEmpty()
+                    }
+                }
+            }
+        }.awaitAll()
+        mergeNewsFeeds(groups).also { require(it.isNotEmpty()) { "No selected news feeds available" } }
+    }
+
     suspend fun weather(city: String, country: String, fahrenheit:Boolean=false): WeatherSnapshot = withContext(Dispatchers.IO) {
         val geo = PublicHttp.json("https://geocoding-api.open-meteo.com/v1/search?name=${PublicHttp.enc(city)}&count=15&language=en&format=json")
             .optJSONArray("results").objects()

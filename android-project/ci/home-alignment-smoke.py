@@ -135,5 +135,32 @@ for clock_size in (20, 105):
     settings_clock_heights.append(clock[3] - clock[1])
 assert abs(settings_clock_heights[0] - settings_clock_heights[1]) <= 2, settings_clock_heights
 print("SETTINGS HEADER HIDES HOME CONTROLS AND CLOCK SIZE IS INDEPENDENT")
+# Real RSS widget, using two independently verified public category feeds.
+# Providers are external; if both are inaccessible, the explicit offline notice must
+# appear. The deterministic unit suite also verifies queue advancement and source merging.
+for mode in ("CARDS", "TICKER"):
+    seed(dict(base, homeDesign="MAIN", widgetsEnabled=True, visibleWidgets=["NEWS"],
+              compactWidgetWidthDp=320, compactWidgetHeightDp=220,
+              newsSources=["BBC_SPORT_ENGLISH", "BBC_BUSINESS_ENGLISH"],
+              newsRotationSeconds=5, newsDisplayMode=mode,
+              hiddenPackages=sorted(packages - set(visible)),
+              hiddenHomeSections=["recent", "folders", "inputs", "favorites"]))
+    observed = set()
+    deadline = time.monotonic() + 35
+    while time.monotonic() < deadline and len(observed) < 2:
+        tree = dump()
+        for n in tree.iter("node"):
+            if tag(n) == "news-current-headline" and n.get("text"):
+                observed.add(n.get("text"))
+        if len(observed) >= 2:
+            break
+        time.sleep(2)
+    if not observed:
+        labels = [n.get("text", "") for n in tree.iter("node")]
+        assert any("تعذر تحديث البيانات" in t or "Couldn't update data" in t for t in labels), labels
+        print(f"NEWS {mode}: both external feeds unavailable, offline notice verified")
+    else:
+        assert len(observed) >= 2, (mode, "headline did not rotate", observed)
+        print(f"NEWS {mode}: live headline rotation passed")
 adb("shell", "am", "force-stop", PKG)
 print("ACTUAL APP ROW, GRID AND FIVE CLOCK/WEATHER LAYOUTS PASSED")

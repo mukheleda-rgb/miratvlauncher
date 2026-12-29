@@ -30,7 +30,14 @@ enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING, ONLIN
 @Serializable enum class HomeWidget { MATCHES, PRAYER, NEWS, WEATHER, DEVICE, DATE, MEDIA, RECOMMENDATIONS }
 @Serializable enum class WidgetSide { START, END }
 @Serializable enum class HomeRowAlignment { AUTO, CENTER, LEFT, RIGHT }
-@Serializable enum class NewsSource { BBC_ARABIC, BBC_ENGLISH, AL_JAZEERA_ARABIC, FRANCE24_ARABIC, UN_ARABIC, DW_ARABIC, AL_JAZEERA_ENGLISH, DW_ENGLISH }
+@Serializable enum class NewsSource {
+    BBC_ARABIC, BBC_ENGLISH, AL_JAZEERA_ARABIC, FRANCE24_ARABIC, UN_ARABIC,
+    DW_ARABIC, AL_JAZEERA_ENGLISH, DW_ENGLISH,
+    FRANCE24_SPORT_ARABIC, FRANCE24_ECONOMY_ARABIC, FRANCE24_CULTURE_ARABIC,
+    BBC_SPORT_ENGLISH, BBC_BUSINESS_ENGLISH, BBC_TECH_ENGLISH, BBC_HEALTH_ENGLISH,
+    BBC_CULTURE_ENGLISH, FRANCE24_SPORT_ENGLISH, FRANCE24_BUSINESS_ENGLISH
+}
+@Serializable enum class NewsDisplayMode { CARDS, TICKER }
 @Serializable enum class BundledFont(val labelEn: String, val labelAr: String) {
     SYSTEM("System Default", "خط النظام الافتراضي"),
     EL_MESSIRI("El Messiri", "المسيري (El Messiri)"),
@@ -205,6 +212,10 @@ data class MiraSettings(
     val prayerMethod: Int = 3,
     val prayerSchool: Int = 0,
     val newsSource: NewsSource = NewsSource.BBC_ARABIC,
+    // Empty means migrate from the previous single-source setting and include varied sections.
+    val newsSources: Set<NewsSource> = emptySet(),
+    val newsDisplayMode: NewsDisplayMode = NewsDisplayMode.CARDS,
+    val newsRotationSeconds: Int = 10,
     val homeSectionOrder: List<String> = listOf("favorites", "recent", "inputs", "apps"),
     val hiddenHomeSections: Set<String> = emptySet(),
     val favoritePackages: List<String> = emptyList(),
@@ -308,6 +319,7 @@ fun MiraSettings.sanitized(): MiraSettings {
     }
     return copy(
         version = 4,
+        newsRotationSeconds = newsRotationSeconds.coerceIn(5, 60),
         homeClockSizeSp = homeClockSizeSp?.let { safe(it, 16f, 120f, 48f) },
         compactWidgetWidthDp = compactWidgetWidthDp.coerceIn(140, 420),
         compactWidgetHeightDp = compactWidgetHeightDp.coerceIn(110, 340),
@@ -449,4 +461,15 @@ fun AppSortOrder.label(ar: Boolean): String = when (this) {
     AppSortOrder.INSTALL_DATE -> if (ar) "تاريخ التثبيت" else "Install date"
     AppSortOrder.SIZE -> if (ar) "الحجم (الأكبر أولاً)" else "Size (largest first)"
     AppSortOrder.RECENT_USAGE -> if (ar) "آخر استخدام" else "Recently used"
+}
+
+/** Preserve the old selected provider, while adding regional sports and finance feeds by default. */
+fun MiraSettings.effectiveNewsSources(): Set<NewsSource> {
+    if (newsSources.isNotEmpty()) return newsSources
+    val extras = if (languageCode.startsWith("ar")) setOf(
+        NewsSource.FRANCE24_SPORT_ARABIC, NewsSource.FRANCE24_ECONOMY_ARABIC,
+        NewsSource.FRANCE24_CULTURE_ARABIC
+    ) else setOf(NewsSource.BBC_SPORT_ENGLISH, NewsSource.BBC_BUSINESS_ENGLISH,
+        NewsSource.BBC_TECH_ENGLISH, NewsSource.BBC_HEALTH_ENGLISH, NewsSource.BBC_CULTURE_ENGLISH)
+    return setOf(newsSource) + extras
 }
