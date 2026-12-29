@@ -46,6 +46,7 @@
     </queries>
 
     <application
+        android:usesCleartextTraffic="true"
         android:name=".MiraApplication"
         android:allowBackup="true"
         android:banner="@drawable/tv_banner"
@@ -55,6 +56,8 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MiraTvLauncher">
 
+        <activity android:name=".streaming.ReceiveStreamActivity" android:exported="false"
+            android:screenOrientation="landscape" />
         <!-- Main TV Launcher Activity -->
         <activity
             android:name=".MainActivity"
