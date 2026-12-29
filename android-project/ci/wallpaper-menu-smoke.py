@@ -10,6 +10,7 @@ def adb(*args):
 def nodes():
     for _ in range(4):
         try:
+            adb("shell", "rm", "-f", "/sdcard/mira-wallpaper-test.xml")
             adb("shell", "uiautomator", "dump", "/sdcard/mira-wallpaper-test.xml")
             return list(ET.fromstring(
                 adb("shell", "cat", "/sdcard/mira-wallpaper-test.xml")).iter("node"))
@@ -22,10 +23,22 @@ def menu_visible(items):
 
 # The screensaver now also has a long-press settings menu. Match the
 # wallpaper control itself, not the generic long-press hint.
-button = next((n for n in nodes() if n.get("content-desc", "") in
-               ("Next wallpaper; long press for options",
-                "خلفية جديدة؛ ضغط مطول للإعدادات")), None)
-assert button is not None, "Wallpaper control not found"
+# Cold start may finish Activity launch before the first Compose home frame.
+# Wait for the actual control, not a stale dump, and preserve the full assertion.
+button = None
+deadline = time.monotonic() + 45
+while button is None:
+    items = nodes()
+    button = next((n for n in items if n.get("content-desc", "") in
+                   ("Next wallpaper; long press for options",
+                    "خلفية جديدة؛ ضغط مطول للإعدادات")), None)
+    if button is not None or time.monotonic() >= deadline:
+        break
+    time.sleep(1)
+assert button is not None, "Wallpaper control not found: " + repr([
+    (n.get("package"), n.get("text"), n.get("content-desc"))
+    for n in items if n.get("text") or n.get("content-desc")
+])
 x1, y1, x2, y2 = map(int, re.findall(r"\d+", button.get("bounds", "")))
 x, y = str((x1 + x2) // 2), str((y1 + y2) // 2)
 adb("shell", "input", "swipe", x, y, x, y, "900")

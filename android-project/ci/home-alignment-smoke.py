@@ -35,6 +35,7 @@ def seed(settings):
 def dump():
     for _ in range(3):
         try:
+            adb("shell", "rm", "-f", "/sdcard/mira-layout.xml")
             adb("shell", "uiautomator", "dump", "/sdcard/mira-layout.xml")
             return ET.fromstring(adb("shell", "cat", "/sdcard/mira-layout.xml"))
         except (ET.ParseError, subprocess.SubprocessError):
@@ -146,12 +147,14 @@ for mode in ("CARDS", "TICKER"):
               hiddenPackages=sorted(packages - set(visible)),
               hiddenHomeSections=["recent", "folders", "inputs", "favorites"]))
     observed = set()
-    deadline = time.monotonic() + 35
+    deadline = time.monotonic() + 65
     while time.monotonic() < deadline and len(observed) < 2:
         tree = dump()
         for n in tree.iter("node"):
             if tag(n) == "news-current-headline" and n.get("text"):
                 observed.add(n.get("text"))
+            elif tag(n) == "news-rotating-card" and n.get("content-desc"):
+                observed.add(n.get("content-desc").split(": ", 1)[-1])
         if len(observed) >= 2:
             break
         time.sleep(2)

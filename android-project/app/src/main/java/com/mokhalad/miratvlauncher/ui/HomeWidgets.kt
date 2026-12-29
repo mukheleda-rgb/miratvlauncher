@@ -21,6 +21,8 @@ import java.time.ZonedDateTime
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -211,7 +213,8 @@ internal fun rotatingNewsIndex(headlines: List<NewsHeadline>, seconds: Int): Int
         val ticker = settings.newsDisplayMode == NewsDisplayMode.TICKER
         Surface(
             onClick = { failed = !openWeb(context, news.link) },
-            modifier = Modifier.fillMaxWidth().testTag("news-rotating-card"),
+            modifier = Modifier.fillMaxWidth().testTag("news-rotating-card")
+                .semantics { contentDescription = "${news.source.label(ar)}: ${news.title}" },
             colors = ClickableSurfaceDefaults.colors(
                 containerColor = palette.surfaceElevated.copy(alpha = .38f),
                 focusedContainerColor = palette.surfaceElevated
