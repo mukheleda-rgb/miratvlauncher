@@ -312,10 +312,13 @@ fun MiraLauncherRoot(
                                 if (loadingWallpaper) (if(ar) "جاري تحميل خلفية" else "Fetching wallpaper") else (if (ar) "خلفية جديدة؛ ضغط مطول للإعدادات" else "Next wallpaper; long press for options"),
                                 palette, { if (!loadingWallpaper) viewModel.nextWallpaper() }, onLongClick = { popup = "wallpaper" },
                                 tint = if (loadingWallpaper) palette.primary else palette.textPrimary)
-                            TvIconAction(Icons.Default.Cast, if (ar) "استقبال البث" else "Receive stream", palette, {
+                            val openReceiver: () -> Unit = {
                                 receiverContext.startActivity(android.content.Intent(receiverContext,
                                     com.mokhalad.miratvlauncher.streaming.ReceiveStreamActivity::class.java))
-                            })
+                            }
+                            // Use the explicit touch/air-mouse and D-pad handler for the new receiver.
+                            TvIconAction(Icons.Default.Cast, if (ar) "استقبال البث" else "Receive stream", palette,
+                                openReceiver, onLongClick = openReceiver)
                             TvIconAction(Icons.Default.SettingsInputHdmi, if(ar) "المصادر" else "Inputs", palette, { popup = "inputs" })
                             TvIconAction(Icons.Default.Settings, if(ar) "الإعدادات" else "Settings", palette, { currentDest = if (currentDest == MiraNavDestination.SETTINGS) MiraNavDestination.HOME else MiraNavDestination.SETTINGS })
                             if (settings.showWifiStatus) {
