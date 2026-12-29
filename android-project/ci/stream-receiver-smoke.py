@@ -5,8 +5,9 @@ import re
 import http.client
 import threading
 import uuid
-import wave
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
+import tempfile
+from pathlib import Path
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -58,8 +59,8 @@ def open_receiver():
 def verify_live_stream():
     # The receiver binds its selected LAN interface, which can differ from the
     # emulator's redirection interface. Connect to that exact guest address.
-    # A guest LAN-bound source relay carries requests to the host test server. Both
-    # control peer and media source therefore retain the receiver's LAN-IP check.
+    # Run the synthetic source directly on that same LAN address in the guest.
+    # No emulator redirection, host network, reverse proxy or security bypass.
     labels = " ".join(n.get("text", "") for n in ui())
     endpoint = re.search(r"([0-9.]+):(\d+)\s", labels)
     pin = re.search(r"(?:Pairing code|رمز الاقتران):\s*(\d{6})", labels)
@@ -91,104 +92,56 @@ def verify_live_stream():
         response.begin()
         return response.status, response.read()
 
-    # Three minutes of generated silent PCM, no downloaded content, codecs or ffmpeg.
-    sample = io.BytesIO()
-    with wave.open(sample, "wb") as wav:
-        wav.setnchannels(1)
-        wav.setsampwidth(2)
-        wav.setframerate(8000)
-        wav.writeframes(b"\0" * (8000 * 2 * 180))
-    data = sample.getvalue()
+    # Compile a standalone Java/Dex fixture for app_process; it is never in the APK.
     media_path = "/media/" + str(uuid.uuid4())
-    state = {"failures": 4, "interrupted": False, "requests": 0}
-    lock = threading.Lock()
-    full_response = threading.Event()
-
-    class Source(BaseHTTPRequestHandler):
-        def log_message(self, *_):
-            pass
-
-        def do_HEAD(self):
-            self.send_media(False)
-
-        def do_GET(self):
-            self.send_media(True)
-
-        def send_media(self, body):
-            if self.path != media_path:
-                self.send_error(404)
-                return
-            with lock:
-                state["requests"] += 1
-                if body and state["failures"]:
-                    state["failures"] -= 1
-                    self.send_error(503)
-                    return
-                interrupt = body and not state["interrupted"]
-                if interrupt:
-                    state["interrupted"] = True
-            start, end = 0, len(data) - 1
-            range_header = self.headers.get("Range")
-            if range_header:
-                match = re.fullmatch(r"bytes=(\d+)-(\d*)", range_header)
-                if not match:
-                    self.send_error(416)
-                    return
-                start = int(match.group(1))
-                end = min(end, int(match.group(2))) if match.group(2) else end
-                if start > end:
-                    self.send_error(416)
-                    return
-            self.send_response(206 if range_header else 200)
-            self.send_header("Content-Type", "audio/wav")
-            self.send_header("Content-Length", str(end - start + 1))
-            self.send_header("Accept-Ranges", "bytes")
-            if range_header:
-                self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
-            self.end_headers()
-            if body:
-                try:
-                    last = min(end + 1, start + 16384) if interrupt else end + 1
-                    if not interrupt:
-                        # Don't wait for the complete 180-second file to fit ExoPlayer's buffer.
-                        first = min(last, start + 16384)
-                        self.wfile.write(data[start:first])
-                        self.wfile.flush()
-                        full_response.set()
-                        self.wfile.write(data[first:last])
-                    else:
-                        self.wfile.write(data[start:last])
-                        self.wfile.flush()
-                        self.connection.shutdown(socket.SHUT_WR)
-                        self.close_connection = True
-                except OSError:
-                    pass
-
-    source = ThreadingHTTPServer(("127.0.0.1", 0), Source)
-    threading.Thread(target=source.serve_forever, daemon=True).start()
+    source_file = Path(__file__).resolve().with_name("MiraStreamFixture.java")
+    sdk = Path(os.environ.get("ANDROID_SDK_ROOT") or os.environ["ANDROID_HOME"])
+    d8 = sorted(sdk.glob("build-tools/*/d8"))[-1]
+    android_jar = sorted(sdk.glob("platforms/android-*/android.jar"))[-1]
     token = None
-    reverse_port = 40000 + uuid.uuid4().int % 10000
-    media_port = 50000 + uuid.uuid4().int % 10000
-    relay = None
-    relay_pid = None
-    reverse_active = False
+    fixture = None
+    ready = threading.Event()
+    full_response = threading.Event()
+    output = []
+    media_port = None
+    guest_jar = "/data/local/tmp/mira-stream-fixture-" + uuid.uuid4().hex + ".jar"
+    fixture_pid = None
+
+    def capture_fixture():
+        nonlocal media_port, fixture_pid
+        for line in fixture.stdout:
+            line = line.strip()
+            output.append(line)
+            if line.startswith("PID:"):
+                fixture_pid = line.split(":", 1)[1]
+            elif line.startswith("READY:"):
+                media_port = int(line.split(":", 1)[1])
+                ready.set()
+            elif line.startswith("RECOVERED:"):
+                full_response.set()
+
+    with tempfile.TemporaryDirectory() as temporary:
+        classes = Path(temporary) / "classes"
+        classes.mkdir()
+        jar = Path(temporary) / "fixture.jar"
+        subprocess.run(["javac", "-source", "8", "-target", "8", "-d", str(classes),
+                        str(source_file)], check=True, timeout=30)
+        subprocess.run([str(d8), "--min-api", "26", "--lib", str(android_jar),
+                        "--output", str(jar), *map(str, classes.glob("*.class"))],
+                       check=True, timeout=60)
+        adb("push", str(jar), guest_jar)
+        adb("shell", "chmod", "444", guest_jar)
     try:
-        adb("reverse", f"tcp:{reverse_port}", f"tcp:{source.server_port}")
-        reverse_active = True
-        # toybox netcat -L executes one child per connection. Bind to the selected
-        # LAN IP rather than exposing the source relay on every guest interface.
-        command_line = (f"echo $$; exec toybox nc -4 -s {guest_ip} -p {media_port} -L "
-                        f"toybox nc -4 127.0.0.1 {reverse_port}")
-        relay = subprocess.Popen(["adb", "shell", "-T", command_line],
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        relay_pid = relay.stdout.readline().strip()
-        assert relay_pid.isdigit(), "Cannot start guest media relay"
-        time.sleep(1)
-        assert relay.poll() is None, "Guest media relay stopped"
+        command_line = (f"echo PID:$$; CLASSPATH={guest_jar} exec app_process /system/bin "
+                        f"MiraStreamFixture {guest_ip} {media_path}")
+        fixture = subprocess.Popen(["adb", "shell", "-T", command_line],
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        threading.Thread(target=capture_fixture, daemon=True).start()
+        assert ready.wait(15), ("Guest media fixture did not bind", output)
         status, _ = guest_request(guest_port, "GET", "/")
         assert status == 403, ("Expected receiver security rejection", status)
         status, _ = guest_request(media_port, "HEAD", media_path)
-        assert status == 200, ("Guest media source probe failed", status)
+        assert status == 200, ("Guest media source probe failed", status, output)
 
         def post(path, payload):
             status, body = guest_request(guest_port, "POST", path, payload)
@@ -202,7 +155,7 @@ def verify_live_stream():
         def command(name):
             return post("/control", {"token": token, "command": name})
 
-        assert full_response.wait(75), ("Stream did not recover from local failures", state)
+        assert full_response.wait(75), ("Stream did not recover from local failures", output)
         time.sleep(3)
         command("pause")
         time.sleep(1)
@@ -233,7 +186,7 @@ def verify_live_stream():
         assert elapsed_seconds() > position, "Playback did not continue beyond two minutes"
         command("stop")
         token = None
-        assert state["failures"] == 0 and state["interrupted"], state
+        assert output.count("INJECTED_503") == 4 and "INJECTED_TRUNCATION" in output, output
         print("RECEIVER 180s LOCAL STREAM, TRANSIENT FAILURES, SEEK >2min AND RESUME PASSED")
     finally:
         if token is not None:
@@ -241,19 +194,17 @@ def verify_live_stream():
                 command("stop")
             except Exception:
                 pass
-        if relay_pid and relay_pid.isdigit():
-            subprocess.run(["adb", "shell", "kill", relay_pid], capture_output=True, timeout=10)
-        if relay is not None:
-            relay.terminate()
+        if fixture_pid and fixture_pid.isdigit():
+            subprocess.run(["adb", "shell", "kill", fixture_pid], capture_output=True, timeout=10)
+        if fixture is not None:
+            fixture.terminate()
             try:
-                relay.communicate(timeout=5)
+                fixture.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                relay.kill()
-                relay.communicate()
-        if reverse_active:
-            adb("reverse", "--remove", f"tcp:{reverse_port}")
-        source.shutdown()
-        source.server_close()
+                fixture.kill()
+                fixture.wait()
+        adb("shell", "rm", "-f", guest_jar)
+        print("Media fixture events:", output)
 
 open_receiver()
 find_button(("تشغيل", "Play"))
