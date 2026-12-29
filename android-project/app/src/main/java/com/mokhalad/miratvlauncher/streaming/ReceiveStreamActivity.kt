@@ -65,6 +65,8 @@ class ReceiveStreamActivity : AppCompatActivity() {
         ar = resources.configuration.locales[0].language == "ar"
         fullScreen = preferences.getBoolean("fullscreen", false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // In boxed mode respect system bars, including gesture and three-button navigation.
+        WindowCompat.setDecorFitsSystemWindows(window, true)
         player = ExoPlayer.Builder(this).build()
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.rgb(12, 19, 35))
@@ -152,7 +154,9 @@ class ReceiveStreamActivity : AppCompatActivity() {
         contentDescription = description
         tooltipText = description
         isFocusable = true
-        isFocusableInTouchMode = true
+        // Keep D-pad focus, but activate on the first direct touch rather than
+        // spending that touch acquiring focus in touch mode.
+        isFocusableInTouchMode = false
         setPadding(dp(11), dp(11), dp(11), dp(11))
         fun shape(color: Int, stroke: Int) = GradientDrawable().apply {
             cornerRadius = dp(10).toFloat()

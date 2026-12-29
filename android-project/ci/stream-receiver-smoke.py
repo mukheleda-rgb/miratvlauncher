@@ -18,12 +18,24 @@ def ui():
 
 def tap(node):
     x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
-    adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+    x, y = (x1+x2)//2, (y1+y2)//2
+    for bar in (n for n in ui() if n.get("resource-id") in
+                ("android:id/navigationBarBackground", "android:id/statusBarBackground")):
+        a, b, c, d = map(int, re.findall(r"\d+", bar.get("bounds", "")))
+        assert not (a <= x < c and b <= y < d), ("Button under system bar", node.attrib, bar.attrib)
+    adb("shell", "input", "tap", str(x), str(y))
 
 def find_button(labels):
-    node = next((n for n in ui() if n.get("content-desc") in labels), None)
-    assert node is not None, ("Missing button", labels)
-    return node
+    for _ in range(3):
+        tree = ui()
+        node = next((n for n in tree if n.get("content-desc") in labels), None)
+        if node is not None:
+            return node
+        time.sleep(0.5)
+    raise AssertionError(("Missing button", labels, [
+        (n.get("text"), n.get("content-desc"), n.get("bounds"), n.get("focused"))
+        for n in tree if n.get("text") or n.get("content-desc")
+    ]))
 
 def open_receiver():
     tap(find_button(("استقبال البث", "Receive stream")))
