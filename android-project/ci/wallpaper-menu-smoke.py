@@ -20,9 +20,11 @@ def nodes():
 def menu_visible(items):
     return any(n.get("text") in ("Online wallpapers", "الخلفيات المتجددة") for n in items)
 
-button = next((n for n in nodes() if
-               "long press for options" in n.get("content-desc", "") or
-               "ضغط مطول للإعدادات" in n.get("content-desc", "")), None)
+# The screensaver now also has a long-press settings menu. Match the
+# wallpaper control itself, not the generic long-press hint.
+button = next((n for n in nodes() if n.get("content-desc", "") in
+               ("Next wallpaper; long press for options",
+                "خلفية جديدة؛ ضغط مطول للإعدادات")), None)
 assert button is not None, "Wallpaper control not found"
 x1, y1, x2, y2 = map(int, re.findall(r"\d+", button.get("bounds", "")))
 x, y = str((x1 + x2) // 2), str((y1 + y2) // 2)

@@ -113,5 +113,27 @@ for alignment in ("CENTER", "LEFT", "RIGHT"):
               widgetRowAlignment=alignment, hiddenPackages=sorted(packages - set(visible)),
               hiddenHomeSections=["recent", "folders", "inputs", "favorites"]))
     check_alignment(dump(), "widget-row", alignment, 1, prefix="widget-card-")
+# Settings header must retain its own clock size and hide home-only controls.
+settings_clock_heights = []
+for clock_size in (20, 105):
+    seed(dict(base, homeClockSizeSp=clock_size,
+              hiddenPackages=sorted(packages - set(visible)),
+              hiddenHomeSections=["recent", "folders", "inputs", "favorites"]))
+    root = dump()
+    button = next(n for n in find(root, "top-controls").iter("node")
+                  if n.get("content-desc") == "الإعدادات")
+    bx1, by1, bx2, by2 = bounds(button)
+    adb("shell", "input", "tap", str((bx1+bx2)//2), str((by1+by2)//2))
+    time.sleep(2)
+    root = dump()
+    top = find(root, "top-controls")
+    labels = {n.get("content-desc", "") for n in top.iter("node")}
+    assert "الرئيسية" in labels and "استقبال البث" not in labels, labels
+    assert "بحث عن تطبيق" not in labels and "طريقة العرض" not in labels, labels
+    assert "الطقس" in labels, labels
+    clock = bounds(find(root, "mira-clock"))
+    settings_clock_heights.append(clock[3] - clock[1])
+assert abs(settings_clock_heights[0] - settings_clock_heights[1]) <= 2, settings_clock_heights
+print("SETTINGS HEADER HIDES HOME CONTROLS AND CLOCK SIZE IS INDEPENDENT")
 adb("shell", "am", "force-stop", PKG)
 print("ACTUAL APP ROW, GRID AND FIVE CLOCK/WEATHER LAYOUTS PASSED")
