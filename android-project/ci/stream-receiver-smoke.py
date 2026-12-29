@@ -16,18 +16,38 @@ def ui():
             time.sleep(1)
     raise RuntimeError("Cannot inspect receiver UI")
 
-button = next((n for n in ui() if n.get("content-desc") in ("استقبال البث", "Receive stream")), None)
-assert button is not None, "Receiver button missing"
-x1, y1, x2, y2 = map(int, re.findall(r"\d+", button.get("bounds", "")))
-adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
-time.sleep(2)
-if "ReceiveStreamActivity" not in adb("shell", "dumpsys", "activity", "activities").split("topResumedActivity=")[-1]:
-    adb("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
+def tap(node):
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
+    adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+
+def find_button(labels):
+    node = next((n for n in ui() if n.get("content-desc") in labels), None)
+    assert node is not None, ("Missing button", labels)
+    return node
+
+def open_receiver():
+    tap(find_button(("استقبال البث", "Receive stream")))
     time.sleep(2)
-labels = [n.get("text", "") for n in ui()]
-assert any("MIRA — استقبال البث" in t or "MIRA — Receive stream" in t for t in labels), labels
-assert not any("تعذر بدء الاستقبال" in t or "Unable to start receiver" in t for t in labels), labels
+    if "ReceiveStreamActivity" not in adb("shell", "dumpsys", "activity", "activities").split("topResumedActivity=")[-1]:
+        adb("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
+        time.sleep(2)
+    labels = [n.get("text", "") for n in ui()]
+    assert any("MIRA — استقبال البث" in t or "MIRA — Receive stream" in t for t in labels), labels
+    assert not any("تعذر بدء الاستقبال" in t or "Unable to start receiver" in t for t in labels), labels
+
+open_receiver()
+find_button(("تشغيل", "Play"))
+find_button(("إيقاف", "Stop"))
+tap(find_button(("ملء الشاشة", "Full screen")))
+time.sleep(1)
+find_button(("عرض داخل إطار", "Boxed view"))
 adb("shell", "input", "keyevent", "KEYCODE_BACK")
 time.sleep(1)
-assert any(n.get("content-desc") in ("استقبال البث", "Receive stream") for n in ui())
-print("STREAM RECEIVER UI OPEN AND BACK PASSED")
+open_receiver()
+tap(find_button(("عرض داخل إطار", "Boxed view")))
+time.sleep(1)
+find_button(("ملء الشاشة", "Full screen"))
+adb("shell", "input", "keyevent", "KEYCODE_BACK")
+time.sleep(1)
+find_button(("استقبال البث", "Receive stream"))
+print("STREAM RECEIVER ICONS, FULLSCREEN PREFERENCE, OPEN AND BACK PASSED")

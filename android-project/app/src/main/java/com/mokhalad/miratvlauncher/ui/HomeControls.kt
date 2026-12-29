@@ -134,11 +134,12 @@ fun TvIconAction(icon: ImageVector, label: String, palette: MiraPalette, onClick
     val tap by rememberUpdatedState(onClick)
     val hold by rememberUpdatedState(onLongClick)
     // Explicit touch/air-mouse handling alongside TV remote keys.
-    val touch = if (onLongClick == null) Modifier else Modifier.pointerInput(Unit) {
-        detectTapGestures(onTap = { tap() }, onLongPress = { hold?.invoke() })
+    val hasHold = onLongClick != null
+    val touch = Modifier.pointerInput(hasHold) {
+        detectTapGestures(onTap = { tap() }, onLongPress = if (hasHold) ({ hold?.invoke() }) else null)
     }
     Surface(onClick = onClick, onLongClick = onLongClick,
-        modifier = input.size(if (LocalCompactHeader.current) 31.dp else 40.dp),
+        modifier = input.size(if (LocalCompactHeader.current) 29.dp else 40.dp),
         colors = ClickableSurfaceDefaults.colors(containerColor = palette.surface.copy(alpha=LocalButtonOpacity.current), focusedContainerColor = palette.surfaceElevated.copy(alpha = LocalButtonOpacity.current.coerceAtLeast(.12f))),
         border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, palette.focusBorder), shape = CircleShape)),
         shape = ClickableSurfaceDefaults.shape(CircleShape)) {
@@ -201,7 +202,7 @@ fun FloatingMenu(title: String, palette: MiraPalette, ar: Boolean, onDismiss: ()
  * cannot be retargeted to a newly created dialog window during a hold. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun InlineWallpaperMenu(title: String, palette: MiraPalette, ar: Boolean,
+internal fun InlineQuickMenu(title: String, palette: MiraPalette, ar: Boolean,
                                onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     BackHandler { onDismiss() }
     val activation = remember { MenuActivationGate() }
@@ -350,7 +351,7 @@ fun WallpaperPopup(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vi
         }
     }
     fun l(a: String, e: String) = if (ar) a else e
-    InlineWallpaperMenu(l("الخلفيات المتجددة", "Online wallpapers"), palette, ar, onDismiss) {
+    InlineQuickMenu(l("الخلفيات المتجددة", "Online wallpapers"), palette, ar, onDismiss) {
         val status by viewModel.statusMessage.collectAsStateWithLifecycle()
         if(status!=null)Text(status.orEmpty(),color=palette.textSecondary,fontSize=12.sp)
         Text(l("مصادر مباشرة","Direct sources"),color=palette.primary)

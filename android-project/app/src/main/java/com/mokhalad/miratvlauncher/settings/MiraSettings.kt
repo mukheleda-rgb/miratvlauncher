@@ -30,7 +30,7 @@ enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING, ONLIN
 @Serializable enum class HomeWidget { MATCHES, PRAYER, NEWS, WEATHER, DEVICE, DATE, MEDIA, RECOMMENDATIONS }
 @Serializable enum class WidgetSide { START, END }
 @Serializable enum class HomeRowAlignment { AUTO, CENTER, LEFT, RIGHT }
-@Serializable enum class NewsSource { BBC_ARABIC, BBC_ENGLISH }
+@Serializable enum class NewsSource { BBC_ARABIC, BBC_ENGLISH, AL_JAZEERA_ARABIC, FRANCE24_ARABIC, UN_ARABIC, DW_ARABIC, AL_JAZEERA_ENGLISH, DW_ENGLISH }
 @Serializable enum class BundledFont(val labelEn: String, val labelAr: String) {
     SYSTEM("System Default", "خط النظام الافتراضي"),
     EL_MESSIRI("El Messiri", "المسيري (El Messiri)"),
@@ -38,6 +38,14 @@ enum class WallpaperMode { NONE, SHARED, PER_SECTION, PANORAMIC, ROTATING, ONLIN
     TAJAWAL("Tajawal", "تجول (Tajawal)"),
     ALMARAI("Almarai", "المراعي (Almarai)"),
     IBM_PLEX_SANS_ARABIC("IBM Plex Sans Arabic", "IBM Plex عربي")
+}
+/** Physical display corners, deliberately independent of language direction. */
+@Serializable
+enum class ScreensaverCorner(val isTop: Boolean, val isLeft: Boolean) {
+    TOP_LEFT(true, true),
+    TOP_RIGHT(true, false),
+    BOTTOM_LEFT(false, true),
+    BOTTOM_RIGHT(false, false)
 }
 @Serializable enum class ScreensaverMode { PHOTOS, EFFECTS, BOTH }
 @Serializable enum class ScreensaverEffect { AURORA, COSMIC_STARS, FLOATING_ORBS, COLOR_MESH }
@@ -253,6 +261,9 @@ data class MiraSettings(
     val screensaverShowPrayer: Boolean = true,
     val screensaverShowMatches: Boolean = true,
     val screensaverShowNews: Boolean = true,
+    val screensaverClockCorner: ScreensaverCorner = ScreensaverCorner.BOTTOM_RIGHT,
+    val screensaverWidgetCorner: ScreensaverCorner = ScreensaverCorner.BOTTOM_LEFT,
+    val screensaverWidgetOpacity: Float = .62f,
     val remoteBindings: List<RemoteButtonBinding> = defaultRemoteBindings()
 ) {
     companion object {
@@ -370,7 +381,8 @@ fun MiraSettings.sanitized(): MiraSettings {
         remoteBindings = remoteBindings.distinctBy { it.buttonId to it.pressType }.take(12),
         rotatingWallpapers = rotatingWallpapers.filter { it.startsWith("content:") }.distinct().take(20),
         screensaverIdleMinutes = screensaverIdleMinutes.coerceIn(0, 60),
-        screensaverPhotoIntervalSec = screensaverPhotoIntervalSec.coerceIn(5, 120)
+        screensaverPhotoIntervalSec = screensaverPhotoIntervalSec.coerceIn(5, 120),
+        screensaverWidgetOpacity = safe(screensaverWidgetOpacity, 0f, 1f, .62f)
     )
 }
 

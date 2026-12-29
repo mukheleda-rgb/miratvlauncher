@@ -35,6 +35,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -184,7 +185,7 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                 }
             }
         }
-        Column(Modifier.weight(.68f).fillMaxHeight().background(palette.surfaceElevated.copy(alpha=.97f),RoundedCornerShape(16.dp)).padding(14.dp)){
+        Column(Modifier.weight(.68f).fillMaxHeight().background(palette.surfaceElevated.copy(alpha = if (palette.isDark) .97f else .82f),RoundedCornerShape(16.dp)).padding(14.dp)){
             if(message.isNotBlank())Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Text(message,color=palette.primary,fontSize=12.sp,modifier=Modifier.weight(1f))
                 TvIconAction(Icons.Default.Close,l("إغلاق الرسالة","Dismiss message"),palette,{message=""})
@@ -205,6 +206,14 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
             NumberControl(l("حجم الساعة في الرئيسية", "Home clock size"),
                 settings.resolvedHomeClockSize().toInt(), 16..120, 2) { n ->
                 update { it.copy(homeClockSizeSp = n.toFloat()) }
+            }
+            Column(Modifier.fillMaxWidth().background(palette.surface.copy(alpha = .50f),
+                RoundedCornerShape(12.dp)).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(l("معاينة حجم الساعة", "Clock size preview"),
+                    color = palette.textSecondary, fontSize = 11.sp)
+                Text("12:34", Modifier.testTag("home-clock-preview"), color = palette.textPrimary,
+                    fontSize = settings.resolvedHomeClockSize().sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1)
             }
             if (settings.homeClockSizeSp != null) Button(onClick = { update { it.copy(homeClockSizeSp = null) } }) {
                 Text(l("الحجم الافتراضي للساعة", "Default clock size"))
@@ -460,6 +469,7 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                 update { it.copy(screensaverPhotoIntervalSec = sec) }
             }
             Heading(l("المعلومات المعروضة على شاشة التوقف", "Displayed widgets"), palette)
+            ScreensaverAppearanceControls(settings, isArabic) { transform -> update(transform) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Toggle(l("ساعة كبيرة", "Big clock"), settings.screensaverShowClock) { update { it.copy(screensaverShowClock = !it.screensaverShowClock) } }
                 Toggle(l("الطقس", "Weather"), settings.screensaverShowWeather) { update { it.copy(screensaverShowWeather = !it.screensaverShowWeather) } }

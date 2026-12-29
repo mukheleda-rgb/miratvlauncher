@@ -305,7 +305,14 @@ class OnlineWallpaperRepository(private val context: Context, screensaver: Boole
 
 }
 
-data class Fixture(val id: String, val home: String, val away: String, val time: String, val league: String, val score: String, val homeBadge: String = "", val awayBadge: String = "")
+data class Fixture(
+    val id: String, val home: String, val away: String, val time: String, val league: String,
+    val score: String, val homeBadge: String = "", val awayBadge: String = "",
+    val date: LocalDate? = null
+) {
+    fun displayTime(today: LocalDate): String =
+        if (date == null || date == today) time else "${date.format(DateTimeFormatter.ofPattern("dd/MM"))} · $time"
+}
 data class PrayerTime(val key: String, val time: String)
 data class ScheduledPrayer(val key: String, val at: ZonedDateTime)
 data class PrayerSchedule(val today: List<PrayerTime>, val prayers: List<ScheduledPrayer>)
@@ -321,6 +328,82 @@ fun prayerCountdown(schedule: List<ScheduledPrayer>, now: ZonedDateTime): Prayer
 data class SportsLeague(val id:String,val name:String,val alternate:String="")
 data class DetectedCity(val city:String,val country:String)
 data class NewsHeadline(val title: String, val link: String)
+
+fun NewsSource.label(ar: Boolean): String = when (this) {
+    NewsSource.BBC_ARABIC -> "BBC عربي"
+    NewsSource.BBC_ENGLISH -> "BBC World"
+    NewsSource.AL_JAZEERA_ARABIC -> if (ar) "الجزيرة" else "Al Jazeera Arabic"
+    NewsSource.FRANCE24_ARABIC -> if (ar) "فرانس 24" else "France 24 Arabic"
+    NewsSource.UN_ARABIC -> if (ar) "أخبار الأمم المتحدة" else "UN News Arabic"
+    NewsSource.DW_ARABIC -> if (ar) "دويتشه فيله" else "DW Arabic"
+    NewsSource.AL_JAZEERA_ENGLISH -> "Al Jazeera English"
+    NewsSource.DW_ENGLISH -> "DW English"
+}
+
+internal fun NewsSource.rssAddress(): String = when (this) {
+    NewsSource.BBC_ARABIC -> "https://feeds.bbci.co.uk/arabic/rss.xml"
+    NewsSource.BBC_ENGLISH -> "https://feeds.bbci.co.uk/news/world/rss.xml"
+    NewsSource.AL_JAZEERA_ARABIC -> "https://www.aljazeera.net/aljazeerarss/ar.xml"
+    NewsSource.FRANCE24_ARABIC -> "https://www.france24.com/ar/rss"
+    NewsSource.UN_ARABIC -> "https://news.un.org/feed/subscribe/ar/news/all/rss.xml"
+    NewsSource.DW_ARABIC -> "https://rss.dw.com/rdf/rss-ar-all"
+    NewsSource.AL_JAZEERA_ENGLISH -> "https://www.aljazeera.com/xml/rss/all.xml"
+    NewsSource.DW_ENGLISH -> "https://rss.dw.com/rdf/rss-en-all"
+}
+
+internal fun rssHeadline(title: String, link: String): NewsHeadline? {
+    val heading = title.trim().take(250)
+    val address = link.trim()
+    val url = runCatching { URL(address) }.getOrNull() ?: return null
+    return if (heading.isNotBlank() && url.protocol == "https" && url.userInfo == null && url.host.isNotBlank()) {
+        NewsHeadline(heading, address)
+    } else null
+}
+
+/** Convert provider UTC timestamps to the TV's local calendar before filtering today's or upcoming matches. */
+internal fun sportsFixtures(
+    rows: List<JSONObject>, teams: List<FavoriteTeam>, today: LocalDate, through: LocalDate,
+    zone: ZoneId = ZoneId.systemDefault()
+): List<Fixture> {
+    val ids = teams.map { it.id }.toSet()
+    val names = teams.map { teamKey(it.name) }.filter { it.isNotBlank() }.toSet()
+    return rows.mapNotNull { row ->
+        val homeId = row.clean("idHomeTeam")
+        val awayId = row.clean("idAwayTeam")
+        val home = row.clean("strHomeTeam")
+        val away = row.clean("strAwayTeam")
+        if (home.isBlank() || away.isBlank() ||
+            (homeId !in ids && awayId !in ids && teamKey(home) !in names && teamKey(away) !in names)
+        ) return@mapNotNull null
+        val timestamp = row.clean("strTimestamp")
+        val local = runCatching {
+            java.time.OffsetDateTime.parse(timestamp).atZoneSameInstant(zone)
+        }.getOrNull() ?: runCatching {
+            java.time.LocalDateTime.parse(timestamp).atZone(ZoneId.of("UTC")).withZoneSameInstant(zone)
+        }.getOrNull() ?: runCatching {
+            val date = LocalDate.parse(row.clean("dateEvent"))
+            val time = java.time.LocalTime.parse(row.clean("strTime"))
+            date.atTime(time).atZone(ZoneId.of("UTC")).withZoneSameInstant(zone)
+        }.getOrNull()
+        val date = local?.toLocalDate() ?: runCatching { LocalDate.parse(row.clean("dateEvent")) }.getOrNull()
+            ?: return@mapNotNull null
+        if (date < today || date > through) return@mapNotNull null
+        val time = local?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "—"
+        val h = row.clean("intHomeScore")
+        val a = row.clean("intAwayScore")
+        Fixture(
+            row.clean("idEvent").ifBlank { "sports:$date:$home:$away" }, home, away, time,
+            row.clean("strLeague"), if (h.isNotBlank() && a.isNotBlank()) "$h – $a" else "",
+            row.clean("strHomeTeamBadge").ifBlank { teams.firstOrNull { it.id == homeId }?.badge.orEmpty() },
+            row.clean("strAwayTeamBadge").ifBlank { teams.firstOrNull { it.id == awayId }?.badge.orEmpty() },
+            date
+        )
+    }.distinctBy { it.id }
+}
+
+internal fun mergeSportsFixtures(fixtures: List<Fixture>): List<Fixture> =
+    fixtures.distinctBy { "${it.date}|${teamKey(it.home)}|${teamKey(it.away)}" }
+        .sortedWith(compareBy<Fixture> { it.date ?: LocalDate.MAX }.thenBy { it.time })
 data class WeatherSnapshot(val temperature: String, val descriptionCode: Int, val city: String)
 
 object DashboardFeeds {
@@ -380,45 +463,38 @@ object DashboardFeeds {
         for(row in remoteRows.orEmpty()+matches){if(result.none{sameFavoriteTeam(it,row)})result+=row}
         result.sortedBy{it.name}.take(150)
     }
-    suspend fun matches(teams: List<FavoriteTeam>, today: LocalDate,apiKey:String=""): List<Fixture> = coroutineScope {
-        if(teams.isEmpty())return@coroutineScope emptyList()
-        val groups=teams.groupBy{openLeagueFor(it.leagueId,it.league)}
-        val alternate=groups.filterKeys{it!=null}.map{(open,selected)->async{
-            val competition=requireNotNull(open)
-            attempt{
-                val dates=listOf(today.minusDays(1),today,today.plusDays(1)).distinctBy{competition.season(it)}
-                val rows=dates.flatMap{day->OpenFootball.matches(competition,day)}.distinct()
-                OpenFootball.todaysFixtures(competition,rows,selected,today)
+    suspend fun matches(teams: List<FavoriteTeam>, today: LocalDate, apiKey: String = ""): List<Fixture> = coroutineScope {
+        if (teams.isEmpty()) return@coroutineScope emptyList()
+        val through = today.plusDays(7)
+        val groups = teams.groupBy { openLeagueFor(it.leagueId, it.league) }
+        val alternate = groups.filterKeys { it != null }.map { (open, selected) -> async {
+            val competition = requireNotNull(open)
+            attempt {
+                val dates = listOf(today.minusDays(1), today, through, through.plusDays(1))
+                    .distinctBy { competition.season(it) }
+                val rows = dates.flatMap { day -> OpenFootball.matches(competition, day) }.distinct()
+                OpenFootball.upcomingFixtures(competition, rows, selected, today, through)
             }
-        }}
-        val remote=async(Dispatchers.IO){attempt{
-            val rows=mutableListOf<JSONObject>()
-            val leagueIds=teams.map{it.leagueId}.filter{it.matches(Regex("[0-9]+"))}.distinct().take(12)
-            val queries=(leagueIds.map{"&l=$it"}+listOf("&s=Soccer")).distinct()
-            val limit=Semaphore(3)
-            val responses=queries.map{q->async(Dispatchers.IO){limit.withPermit{
-                attempt{PublicHttp.json("${sports(apiKey)}/eventsday.php?d=$today$q")}
-            }}}.awaitAll().filterNotNull()
-            require(responses.isNotEmpty()){"Sports fixtures unavailable"}
-            responses.forEach{rows+=it.optJSONArray("events").objects()}
-            val ids=teams.map{it.id}.toSet()
-            val names=teams.map{teamKey(it.name)}.toSet()
-            rows.filter{it.clean("idHomeTeam") in ids || it.clean("idAwayTeam") in ids || teamKey(it.clean("strHomeTeam")) in names || teamKey(it.clean("strAwayTeam")) in names}
-                .distinctBy{it.clean("idEvent")}.map{row->
-                    val raw=row.clean("strTimestamp")
-                    val time=runCatching{java.time.LocalDateTime.parse(raw.removeSuffix("Z")).atZone(ZoneId.of("UTC")).withZoneSameInstant(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))}
-                        .getOrElse{row.clean("strTime").take(5).let{if(it.isNotBlank())"$it UTC" else "—"}}
-                    val h=row.clean("intHomeScore");val a=row.clean("intAwayScore")
-                    Fixture(row.clean("idEvent"),row.clean("strHomeTeam"),row.clean("strAwayTeam"),time,row.clean("strLeague"),
-                        if(h.isNotBlank()&&a.isNotBlank())"$h – $a" else "",row.clean("strHomeTeamBadge").ifBlank{teams.firstOrNull{it.id==row.clean("idHomeTeam")}?.badge.orEmpty()},
-                        row.clean("strAwayTeamBadge").ifBlank{teams.firstOrNull{it.id==row.clean("idAwayTeam")}?.badge.orEmpty()})
-                }
-        }}
-        val open=alternate.awaitAll()
-        val sportsRows=remote.await()
-        if(sportsRows==null&&open.all{it==null})error("Fixtures unavailable")
-        // Prefer original source rows for badges and updated scores; supplement missing fixtures independently.
-        (sportsRows.orEmpty()+open.filterNotNull().flatten()).distinctBy{teamKey(it.home)+"|"+teamKey(it.away)}.sortedBy{it.time}
+        } }
+        val remote = async(Dispatchers.IO) {
+            val leagueIds = teams.map { it.leagueId }.filter { it.matches(Regex("[0-9]+")) }.distinct().take(12)
+            val numericIds = teams.map { it.id }.filter { it.matches(Regex("[0-9]+")) }.distinct()
+            // Keep day searches for scores, but use team-specific requests for future fixtures.
+            // Query adjacent UTC days too: a late-night match can occur on a different local date.
+            val requests = numericIds.map { "eventsnext.php?id=$it" } +
+                leagueIds.take(6).map { "eventsday.php?d=$today&l=$it" } +
+                listOf(today.minusDays(1), today, today.plusDays(1)).map { "eventsday.php?d=$it&s=Soccer" }
+            val limit = Semaphore(4)
+            val responses = requests.distinct().map { request -> async(Dispatchers.IO) {
+                limit.withPermit { attempt { PublicHttp.json("${sports(apiKey)}/$request") } }
+            } }.awaitAll().filterNotNull()
+            if (responses.isEmpty()) null
+            else sportsFixtures(responses.flatMap { it.optJSONArray("events").objects() }, teams, today, through)
+        }
+        val open = alternate.awaitAll()
+        val sportsRows = remote.await()
+        if (sportsRows == null && open.all { it == null }) error("Fixtures unavailable")
+        mergeSportsFixtures(sportsRows.orEmpty() + open.filterNotNull().flatten())
     }
     suspend fun prayer(city: String, country: String, method: Int, school: Int, today: LocalDate): PrayerSchedule = withContext(Dispatchers.IO) {
         fun fetch(day:LocalDate):Pair<List<PrayerTime>,ZoneId> {
@@ -436,29 +512,37 @@ object DashboardFeeds {
         PrayerSchedule(current.first,schedule)
     }
     suspend fun news(source: NewsSource): List<NewsHeadline> = withContext(Dispatchers.IO) {
-        val address = when (source) {
-            NewsSource.BBC_ARABIC -> "https://feeds.bbci.co.uk/arabic/rss.xml"
-            NewsSource.BBC_ENGLISH -> "https://feeds.bbci.co.uk/news/world/rss.xml"
-        }
-        val raw = PublicHttp.bytes(address)
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
-        parser.setInput(raw.inputStream(), "UTF-8")
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+        parser.setInput(PublicHttp.bytes(source.rssAddress()).inputStream(), null)
         val result = mutableListOf<NewsHeadline>()
-        var inItem = false; var title = ""; var link = ""
+        var itemDepth = -1
+        var title = ""
+        var link = ""
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT && result.size < 12) {
-            if (event == XmlPullParser.START_TAG) when (parser.name) {
-                "item" -> { inItem = true; title = ""; link = "" }
-                "title" -> if (inItem) title = parser.nextText().take(250)
-                "link" -> if (inItem) link = parser.nextText()
+            if (event == XmlPullParser.START_TAG) {
+                if (parser.name == "item" && itemDepth == -1) {
+                    itemDepth = parser.depth
+                    title = ""
+                    link = ""
+                } else if (itemDepth >= 0 && parser.depth == itemDepth + 1) {
+                    when (parser.name) {
+                        "title" -> title = parser.nextText()
+                        "link" -> link = parser.nextText()
+                    }
+                }
             }
-            if (event == XmlPullParser.END_TAG && parser.name == "item") {
-                if (title.isNotBlank() && link.startsWith("https://")) result += NewsHeadline(title, link)
-                inItem = false
+            if (event == XmlPullParser.END_TAG && parser.name == "item" && parser.depth == itemDepth) {
+                rssHeadline(title, link)?.let { headline ->
+                    if (result.none { it.link == headline.link }) result += headline
+                }
+                itemDepth = -1
             }
             event = parser.next()
         }
+        require(result.isNotEmpty()) { "No headlines returned" }
         result
     }
     suspend fun weather(city: String, country: String, fahrenheit:Boolean=false): WeatherSnapshot = withContext(Dispatchers.IO) {

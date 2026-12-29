@@ -293,7 +293,7 @@ fun MiraLauncherRoot(
                             }
                         }
                         CompositionLocalProvider(LocalCompactHeader provides true) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.testTag("top-controls"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(HEADER_CONTROL_GAP_DP.dp)) {
                             if (currentDest == MiraNavDestination.HOME) {
                                 TvIconAction(Icons.Default.Search, if (ar) "بحث عن تطبيق" else "Search apps", palette,
                                     { popup = "search" }, onLongClick = { homeQuery = "" },
@@ -304,10 +304,10 @@ fun MiraLauncherRoot(
                                     AppLayoutStyle.HORIZONTAL_ROWS -> Icons.Default.ViewStream
                                     else -> Icons.Default.GridView
                                 }, if (ar) "طريقة العرض" else "App layout", palette, { popup = "layout" })
-                            }
-                            if (currentDest != MiraNavDestination.HOME)
-                                TvIconAction(Icons.Default.Home, if (ar) "الرئيسية" else "Home", palette, { currentDest = MiraNavDestination.HOME })
-                            TvIconAction(Icons.Default.Bedtime, if (ar) "شاشة التوقف" else "Screensaver", palette, { screensaverActive = true })
+                            TvIconAction(Icons.Default.Bedtime,
+                                if (ar) "شاشة التوقف؛ ضغط مطول للإعدادات" else "Screensaver; long press for settings",
+                                palette, { screensaverActive = true },
+                                onLongClick = { popup = "screensaver-settings" })
                             TvIconAction(Icons.Default.Wallpaper,
                                 if (loadingWallpaper) (if(ar) "جاري تحميل خلفية" else "Fetching wallpaper") else (if (ar) "خلفية جديدة؛ ضغط مطول للإعدادات" else "Next wallpaper; long press for options"),
                                 palette, { if (!loadingWallpaper) viewModel.nextWallpaper() }, onLongClick = { popup = "wallpaper" },
@@ -327,10 +327,14 @@ fun MiraLauncherRoot(
                                     if (network.online) (if(ar) "الشبكة متصلة بالإنترنت" else "Internet connected") else (if(ar) "لا يوجد اتصال إنترنت مؤكد" else "No validated internet connection"),
                                     palette, { viewModel.systemActions.openWifiSettings() }, tint = if (network.online) Color(0xFF6DDC9B) else palette.textSecondary)
                             }
+                            } else {
+                                TvIconAction(Icons.Default.Home, if (ar) "الرئيسية" else "Home", palette,
+                                    { currentDest = MiraNavDestination.HOME })
+                            }
                             if (settings.showWeatherCard && design == HomeDesign.CLASSIC)
                                 HeaderWeather(settings, ar, palette) { widgetConfig = HomeWidget.WEATHER }
                             if (settings.showClock && design == HomeDesign.CLASSIC) Column(horizontalAlignment = Alignment.End) {
-                                Text(clockText, modifier = Modifier.testTag("mira-clock"), color = palette.textPrimary, fontSize = settings.resolvedHomeClockSize(design).sp, fontWeight = FontWeight.SemiBold)
+                                Text(clockText, modifier = Modifier.testTag("mira-clock"), color = palette.textPrimary, fontSize = headerClockSizeSp(settings, currentDest).sp, fontWeight = FontWeight.SemiBold)
                                 Text(dateText, color = palette.textSecondary, fontSize = 10.sp, maxLines = 1)
                             }
                         }
@@ -468,6 +472,10 @@ fun MiraLauncherRoot(
 
                 // Render all popups/dialogs INSIDE MiraFontTheme so custom fonts and contrast colors apply everywhere.
                 when(popup) {
+                    "screensaver-settings" -> ScreensaverSettingsPopup(settings, palette, ar,
+                        { transform -> viewModel.updateSettings(transform) },
+                        onPreview = { popup = null; screensaverActive = true },
+                        onDismiss = { popup = null })
                     "inputs" -> InputPopup(inputs,palette,ar,viewModel,{popup=null},{currentDest=MiraNavDestination.INPUTS})
                     "layout" -> LayoutChooser(settings,palette,ar,viewModel){popup=null}
                     "search" -> HomeSearchPopup(homeQuery, { homeQuery = it }, palette, ar) { popup = null }
@@ -516,6 +524,13 @@ fun MiraLauncherRoot(
         }
     }
 }
+
+internal const val HEADER_CONTROL_GAP_DP = 2
+internal const val SETTINGS_HEADER_CLOCK_SP = 28f
+
+internal fun headerClockSizeSp(settings: MiraSettings, destination: MiraNavDestination): Float =
+    if (destination == MiraNavDestination.HOME) settings.resolvedHomeClockSize(settings.homeDesign)
+    else SETTINGS_HEADER_CLOCK_SP
 
 private fun orderedForMove(apps:List<InstalledTvApp>,draft:InlineMove?):List<InstalledTvApp>{
     if(draft==null)return apps

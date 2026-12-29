@@ -12,6 +12,13 @@ cases={
  'TheSportsDB':('https://www.thesportsdb.com/api/v1/json/123/searchteams.php?t=Arsenal',lambda b: len(json.loads(b)['teams'])),
  'AlAdhan':('https://api.aladhan.com/v1/timingsByCity/'+today+'?city=London&country=United%20Kingdom&method=3&school=0',lambda b: len(json.loads(b)['data']['timings'])),
  'BBC Arabic RSS':('https://feeds.bbci.co.uk/arabic/rss.xml',lambda b: len(ET.fromstring(b).findall('./channel/item'))),
+ 'Al Jazeera Arabic RSS':('https://www.aljazeera.net/aljazeerarss/ar.xml',lambda b: len(ET.fromstring(b).findall('./channel/item'))),
+ 'France 24 Arabic RSS':('https://www.france24.com/ar/rss',lambda b: len(ET.fromstring(b).findall('./channel/item'))),
+ 'UN Arabic RSS':('https://news.un.org/feed/subscribe/ar/news/all/rss.xml',lambda b: len(ET.fromstring(b).findall('./channel/item'))),
+ 'DW Arabic RSS':('https://rss.dw.com/rdf/rss-ar-all',lambda b: len(ET.fromstring(b).findall('{http://purl.org/rss/1.0/}item'))),
+ 'Al Jazeera English RSS':('https://www.aljazeera.com/xml/rss/all.xml',lambda b: len(ET.fromstring(b).findall('./channel/item'))),
+ 'DW English RSS':('https://rss.dw.com/rdf/rss-en-all',lambda b: len(ET.fromstring(b).findall('{http://purl.org/rss/1.0/}item'))),
+ 'Team next events':('https://www.thesportsdb.com/api/v1/json/123/eventsnext.php?id=133604',lambda b:len(json.loads(b).get('events') or [])),
  'Open-Meteo':('https://geocoding-api.open-meteo.com/v1/search?name=London&count=3&language=en&format=json',lambda b: len(json.loads(b)['results'])),
 }
 def probe(item):

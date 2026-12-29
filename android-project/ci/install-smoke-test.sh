@@ -5,10 +5,10 @@ adb wait-for-device
 adb shell getprop ro.build.version.sdk
 # Test upgrading the exact APK delivered to users, with no uninstall or data clear.
 upgrade_first_install=""
-if grep -q 'versionCode = 26$' android-project/app/build.gradle.kts; then
-  echo "f872429dee691a079dcceaaab7605281ea4888db0a4eeb91ffba0174e73db4d8  previous-apk/MIRA-TV-Launcher.apk" | sha256sum -c -
+if grep -q 'versionCode = 27$' android-project/app/build.gradle.kts; then
+  echo "29fcecd2d8de0092672fc098cfbf2595b566b31aafd12f5c21b7c401183c31ef  previous-apk/MIRA-TV-Launcher.apk" | sha256sum -c -
   adb install previous-apk/MIRA-TV-Launcher.apk
-  adb shell dumpsys package com.mokhalad.miratvlauncher | grep 'versionCode=25 '
+  adb shell dumpsys package com.mokhalad.miratvlauncher | grep 'versionCode=26 '
   adb shell am start -W -n com.mokhalad.miratvlauncher/.MainActivity
   sleep 4
   upgrade_first_install="$(adb shell dumpsys package com.mokhalad.miratvlauncher | awk '/firstInstallTime=/ && !seen++ {print}' | tr -d '\r' | xargs)"
@@ -20,10 +20,10 @@ for spec in "MIRA-TV-Launcher.apk:com.mokhalad.miratvlauncher" "MIRA-TV-Launcher
   echo "== Installing $apk ($pkg) =="
   adb install -r "$apk"
   if [ "$pkg" = "com.mokhalad.miratvlauncher" ] && [ -n "$upgrade_first_install" ]; then
-    adb shell dumpsys package "$pkg" | grep 'versionCode=26 '
+    adb shell dumpsys package "$pkg" | grep 'versionCode=27 '
     updated_first_install="$(adb shell dumpsys package "$pkg" | awk '/firstInstallTime=/ && !seen++ {print}' | tr -d '\r' | xargs)"
     test "$upgrade_first_install" = "$updated_first_install"
-    echo "DIRECT UPGRADE PASSED: delivered 1.7.8 code25 -> 1.7.9 code26; install identity retained"
+    echo "DIRECT UPGRADE PASSED: delivered 1.7.9 code26 -> 1.8.0 code27; install identity retained"
   fi
   adb shell pm path "$pkg" | grep '^package:'
   adb logcat -c
@@ -44,6 +44,7 @@ for spec in "MIRA-TV-Launcher.apk:com.mokhalad.miratvlauncher" "MIRA-TV-Launcher
   echo "INSTALL AND LAUNCH PASSED: $pkg"
   if [ "$pkg" = "com.mokhalad.miratvlauncher" ]; then
     python3 android-project/ci/wallpaper-menu-smoke.py
+    python3 android-project/ci/screensaver-menu-smoke.py
     python3 android-project/ci/stream-receiver-smoke.py
   fi
   adb shell am force-stop "$pkg"

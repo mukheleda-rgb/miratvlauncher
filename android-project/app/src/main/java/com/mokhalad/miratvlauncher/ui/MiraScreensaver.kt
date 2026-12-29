@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
@@ -47,6 +48,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -77,6 +79,7 @@ import coil.compose.AsyncImage
 import com.mokhalad.miratvlauncher.data.DashboardFeeds
 import com.mokhalad.miratvlauncher.data.Fixture
 import com.mokhalad.miratvlauncher.data.NewsHeadline
+import com.mokhalad.miratvlauncher.data.label
 import com.mokhalad.miratvlauncher.data.OnlineWallpaperRepository
 import com.mokhalad.miratvlauncher.data.ScreensaverWallpaperController
 import com.mokhalad.miratvlauncher.data.displayName
@@ -90,6 +93,7 @@ import com.mokhalad.miratvlauncher.settings.MiraSettings
 import com.mokhalad.miratvlauncher.settings.NewsSource
 import com.mokhalad.miratvlauncher.settings.ScreensaverEffect
 import com.mokhalad.miratvlauncher.settings.ScreensaverMode
+import com.mokhalad.miratvlauncher.settings.ScreensaverCorner
 import com.mokhalad.miratvlauncher.theme.MiraPalette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -227,6 +231,8 @@ fun MiraScreensaver(
     var news by remember { mutableStateOf<List<NewsHeadline>>(emptyList()) }
     var prayerSchedule by remember { mutableStateOf<PrayerSchedule?>(null) }
     var fixtures by remember { mutableStateOf<List<Fixture>>(emptyList()) }
+    var fixturesLoading by remember { mutableStateOf(false) }
+    var fixturesError by remember { mutableStateOf(false) }
     var weather by remember { mutableStateOf<WeatherSnapshot?>(null) }
 
     LaunchedEffect(settings.screensaverShowNews, settings.newsSource) {
@@ -262,14 +268,18 @@ fun MiraScreensaver(
         }
     }
     LaunchedEffect(settings.screensaverShowMatches, settings.favoriteTeams, today, sportsKey) {
-        if (!settings.screensaverShowMatches || settings.favoriteTeams.isEmpty()) {
-            fixtures = emptyList()
-            return@LaunchedEffect
-        }
+        fixtures = emptyList()
+        fixturesError = false
+        fixturesLoading = false
+        if (!settings.screensaverShowMatches || settings.favoriteTeams.isEmpty()) return@LaunchedEffect
         while (true) {
-            try { fixtures = DashboardFeeds.matches(settings.favoriteTeams, today, sportsKey) }
-            catch (c: CancellationException) { throw c }
-            catch (_: Exception) { }
+            fixturesLoading = true
+            try {
+                fixtures = DashboardFeeds.matches(settings.favoriteTeams, today, sportsKey)
+                fixturesError = false
+            } catch (c: CancellationException) { throw c }
+            catch (_: Exception) { fixturesError = true }
+            finally { fixturesLoading = false }
             delay(30 * 60_000L)
         }
     }
@@ -321,8 +331,10 @@ fun MiraScreensaver(
     val lightText = Color(0xFFF8FAFC)
     val softText = Color(0xFFE2E8F0)
     val subtleText = Color(0xFFCBD5E1)
-    val panelBg = Color(0xFF060B14).copy(alpha = 0.62f)
-    val accent = palette.primary
+    val panelBg = Color(0xFF060B14).copy(alpha = settings.screensaverWidgetOpacity)
+    val accent = if (palette.isDark) palette.primary else
+        com.mokhalad.miratvlauncher.theme.MiraThemeEngine.resolve(
+            settings.themeId, com.mokhalad.miratvlauncher.theme.AppearanceMode.DARK, true).primary
 
     BoxWithConstraints(
         modifier = Modifier
@@ -341,7 +353,8 @@ fun MiraScreensaver(
         val screenHeight = maxHeight
         val screenWidth = maxWidth
         // Clock sized prominently at roughly half-a-quarter of the screen height (~12.5% - 16% scaled cleanly).
-        val clockFontSp = (screenHeight.value * 0.165f).coerceIn(58f, 118f).sp
+        val clockFontSp = minOf(screenHeight.value * 0.165f, screenWidth.value * .115f)
+            .coerceIn(36f, 118f).sp
         val newsBarHeight = if (settings.screensaverShowNews && news.isNotEmpty()) 44.dp else 0.dp
 
         val showPhotos = settings.screensaverMode != ScreensaverMode.EFFECTS && photoSources.isNotEmpty() && !showEffectCycle
@@ -363,7 +376,8 @@ fun MiraScreensaver(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.12f),
+                        0f to Color.Black.copy(alpha = if (settings.screensaverClockCorner.isTop ||
+                             settings.screensaverWidgetCorner.isTop) .48f else .12f),
                         0.5f to Color.Black.copy(alpha = 0.25f),
                         0.78f to Color.Black.copy(alpha = 0.58f),
                         1f to Color.Black.copy(alpha = 0.84f)
@@ -371,149 +385,19 @@ fun MiraScreensaver(
                 )
         )
 
-        // Foreground information layer anchored visually above the bottom news ticker.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .offset { IntOffset(driftX, driftY) }
-                .padding(bottom = newsBarHeight)
-        ) {
-            // Top-left subtle next-prayer pill or brand mark when idle.
-            if (settings.screensaverShowPrayer && nextPrayerCountdown != null) {
-                val h = nextPrayerCountdown.seconds / 3600
-                val m = (nextPrayerCountdown.seconds % 3600) / 60
-                val s = nextPrayerCountdown.seconds % 60
-                val prayerName = if (isArabic) {
-                    arabicPrayers[nextPrayerCountdown.next.key] ?: nextPrayerCountdown.next.key
-                } else {
-                    nextPrayerCountdown.next.key
-                }
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(horizontal = 28.dp, vertical = 22.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(panelBg)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(Icons.Default.AccessTime, null, tint = accent, modifier = Modifier.size(22.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = if (isArabic) "الصلاة التالية: $prayerName" else "Next: $prayerName",
-                                color = softText,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = String.format(Locale.US, "%02d:%02d:%02d", h, m, s),
-                                color = lightText,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        LinearProgressIndicator(
-                            progress = { nextPrayerCountdown.progress },
-                            modifier = Modifier.width(190.dp).height(3.dp).clip(RoundedCornerShape(2.dp)),
-                            color = accent,
-                            trackColor = Color.White.copy(alpha = 0.2f)
-                        )
-                    }
-                }
-            }
-
-            // Bottom strip above news ticker: matches (left/visual start, max 2 fixed rows) + big clock (explicitly visual bottom-right).
+        // Physical corners stay the same in Arabic and English. Keep local text direction.
+        val clockCorner = settings.screensaverClockCorner
+        val widgetCorner = settings.screensaverWidgetCorner
+        val cornerWidth = ((screenWidth - 56.dp) * .48f).coerceAtLeast(1.dp)
+        val clockVisible = settings.screensaverShowClock || settings.screensaverShowWeather ||
+            settings.screensaverShowDate
+        val widgetsVisible = (settings.screensaverShowPrayer && nextPrayerCountdown != null) ||
+            settings.screensaverShowMatches
+        val clockBlock: @Composable () -> Unit = {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = 28.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    // Left side: Favorite team matches (1 or 2 compact fixed rows max, directly above the news ticker).
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        horizontalAlignment = Alignment.Start
-                    ) {
-                        val visibleMatches = if (settings.screensaverShowMatches) fixtures.take(2) else emptyList()
-                        if (visibleMatches.isNotEmpty()) {
-                            CompositionLocalProvider(
-                                LocalLayoutDirection provides if (isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(panelBg)
-                                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    visibleMatches.forEach { fixture ->
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Icon(Icons.Default.SportsSoccer, null, tint = accent, modifier = Modifier.size(16.dp))
-                                            if (settings.showTeamBadges && fixture.homeBadge.startsWith("https://")) {
-                                                AsyncImage(
-                                                    model = fixture.homeBadge,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                            Text(
-                                                text = "${fixture.home} – ${fixture.away}",
-                                                color = lightText,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            if (settings.showTeamBadges && fixture.awayBadge.startsWith("https://")) {
-                                                AsyncImage(
-                                                    model = fixture.awayBadge,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                            Text(
-                                                text = fixture.score.ifBlank { fixture.time },
-                                                color = accent,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1
-                                            )
-                                            if (fixture.league.isNotBlank() && screenWidth > 720.dp) {
-                                                Text(
-                                                    text = fixture.league,
-                                                    color = subtleText,
-                                                    fontSize = 11.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Bottom-RIGHT corner (always visually bottom-right): Large clock + Weather & Date underneath in small font.
                     if (settings.screensaverShowClock || settings.screensaverShowWeather || settings.screensaverShowDate) {
                         Column(
-                            horizontalAlignment = Alignment.End,
+                            horizontalAlignment = cornerHorizontalAlignment(settings.screensaverClockCorner),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             if (settings.screensaverShowClock) {
@@ -532,6 +416,7 @@ fun MiraScreensaver(
                                     }
                                     Text(
                                         text = clockDisplay,
+                                        maxLines = 1,
                                         color = lightText,
                                         fontSize = clockFontSp,
                                         lineHeight = (clockFontSp.value * 0.95f).sp,
@@ -585,6 +470,171 @@ fun MiraScreensaver(
                             }
                         }
                     }
+            }
+        }
+        val widgetsBlock: @Composable () -> Unit = {
+            Column(
+                modifier = Modifier.width(cornerWidth),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = cornerHorizontalAlignment(widgetCorner)
+            ) {
+            // Next-prayer pill, placed with the widget group.
+            if (settings.screensaverShowPrayer && nextPrayerCountdown != null) {
+                val h = nextPrayerCountdown.seconds / 3600
+                val m = (nextPrayerCountdown.seconds % 3600) / 60
+                val s = nextPrayerCountdown.seconds % 60
+                val prayerName = if (isArabic) {
+                    arabicPrayers[nextPrayerCountdown.next.key] ?: nextPrayerCountdown.next.key
+                } else {
+                    nextPrayerCountdown.next.key
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(panelBg)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.AccessTime, null, tint = accent, modifier = Modifier.size(22.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (isArabic) "الصلاة التالية: $prayerName" else "Next: $prayerName",
+                                color = softText,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = String.format(Locale.US, "%02d:%02d:%02d", h, m, s),
+                                color = lightText,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { nextPrayerCountdown.progress },
+                            modifier = Modifier.width(190.dp).height(3.dp).clip(RoundedCornerShape(2.dp)),
+                            color = accent,
+                            trackColor = Color.White.copy(alpha = 0.2f)
+                        )
+                    }
+                }
+            }
+                        val visibleMatches = if (settings.screensaverShowMatches) fixtures.take(2) else emptyList()
+                        if (settings.screensaverShowMatches) {
+                            CompositionLocalProvider(
+                                LocalLayoutDirection provides if (isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(panelBg)
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (visibleMatches.isEmpty()) {
+                                        val favoriteNames = settings.favoriteTeams.joinToString(" · ") { it.name }
+                                        Text(if (favoriteNames.isBlank()) {
+                                            if (isArabic) "مباريات الفرق المفضلة" else "Favorite-team matches"
+                                        } else favoriteNames, color = accent, fontSize = 13.sp,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(when {
+                                            settings.favoriteTeams.isEmpty() -> if (isArabic) "اختر فريقاً من إعدادات الرياضة" else "Choose a team in sports settings"
+                                            fixturesLoading -> if (isArabic) "جاري تحديث المباريات…" else "Loading matches…"
+                                            fixturesError -> if (isArabic) "تعذر تحديث المباريات" else "Matches unavailable"
+                                            else -> if (isArabic) "لا توجد مباريات مؤكدة خلال 7 أيام" else "No confirmed matches in the next 7 days"
+                                        }, color = softText, fontSize = 12.sp, maxLines = 2)
+                                    }
+                                    visibleMatches.forEach { fixture ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(Icons.Default.SportsSoccer, null, tint = accent, modifier = Modifier.size(16.dp))
+                                            if (settings.showTeamBadges && fixture.homeBadge.startsWith("https://")) {
+                                                AsyncImage(
+                                                    model = fixture.homeBadge,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = "${fixture.home} – ${fixture.away}",
+                                                color = lightText,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (settings.showTeamBadges && fixture.awayBadge.startsWith("https://")) {
+                                                AsyncImage(
+                                                    model = fixture.awayBadge,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = fixture.score.ifBlank { fixture.displayTime(today) },
+                                                color = accent,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
+                                            if (fixture.league.isNotBlank() && screenWidth > 720.dp) {
+                                                Text(
+                                                    text = fixture.league,
+                                                    color = subtleText,
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset { IntOffset(driftX, driftY) }
+                .padding(start = 28.dp, end = 28.dp, top = 44.dp, bottom = newsBarHeight + 14.dp)
+        ) {
+            // If both occupy the same corner, stack instead of drawing on top of one another.
+            if (clockCorner == widgetCorner && clockVisible && widgetsVisible) {
+                Column(
+                    modifier = Modifier.align(cornerAlignment(clockCorner)),
+                    horizontalAlignment = cornerHorizontalAlignment(clockCorner),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (clockCorner.isTop) {
+                        clockBlock()
+                        widgetsBlock()
+                    } else {
+                        widgetsBlock()
+                        clockBlock()
+                    }
+                }
+            } else {
+                if (clockVisible) {
+                    Box(Modifier.align(cornerAlignment(clockCorner)).widthIn(max = cornerWidth)) {
+                        clockBlock()
+                    }
+                }
+                if (widgetsVisible) {
+                    Box(Modifier.align(cornerAlignment(widgetCorner))) {
+                        widgetsBlock()
+                    }
                 }
             }
         }
@@ -594,6 +644,7 @@ fun MiraScreensaver(
             ScreensaverNewsTicker(
                 headlines = news,
                 source = settings.newsSource,
+                opacity = settings.screensaverWidgetOpacity,
                 accent = accent,
                 isArabic = isArabic,
                 modifier = Modifier
@@ -604,6 +655,16 @@ fun MiraScreensaver(
         }
     }
 }
+
+private fun cornerAlignment(corner: ScreensaverCorner): Alignment = when (corner) {
+    ScreensaverCorner.TOP_LEFT -> AbsoluteAlignment.TopLeft
+    ScreensaverCorner.TOP_RIGHT -> AbsoluteAlignment.TopRight
+    ScreensaverCorner.BOTTOM_LEFT -> AbsoluteAlignment.BottomLeft
+    ScreensaverCorner.BOTTOM_RIGHT -> AbsoluteAlignment.BottomRight
+}
+
+private fun cornerHorizontalAlignment(corner: ScreensaverCorner): Alignment.Horizontal =
+    if (corner.isLeft) AbsoluteAlignment.Left else AbsoluteAlignment.Right
 
 @Composable
 private fun ScreensaverPhotoFrame(model: Any, intervalMs: Long) {
@@ -792,6 +853,7 @@ private fun ScreensaverEffectCanvas(effect: ScreensaverEffect, palette: MiraPale
 private fun ScreensaverNewsTicker(
     headlines: List<NewsHeadline>,
     source: NewsSource,
+    opacity: Float,
     accent: Color,
     isArabic: Boolean,
     modifier: Modifier = Modifier
@@ -815,7 +877,7 @@ private fun ScreensaverNewsTicker(
 
     Row(
         modifier = modifier
-            .background(Color(0xFF040914).copy(alpha = 0.88f))
+            .background(Color(0xFF040914).copy(alpha = opacity))
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -830,7 +892,7 @@ private fun ScreensaverNewsTicker(
         ) {
             Icon(Icons.Default.Newspaper, null, tint = accent, modifier = Modifier.size(16.dp))
             Text(
-                text = if (source == NewsSource.BBC_ARABIC) "BBC عربي" else "BBC World",
+                text = source.label(isArabic),
                 color = Color(0xFFF8FAFC),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,

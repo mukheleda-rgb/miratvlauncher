@@ -2,6 +2,7 @@ package com.mokhalad.miratvlauncher.theme
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import kotlinx.serialization.Serializable
 
 fun Color.isDarkSurface(): Boolean = luminance() < 0.45f
@@ -139,6 +140,25 @@ object MiraThemeEngine {
         )
     )
 
+    // Keep light mode genuinely light, without a full-white TV screen.
+    private val lightBackground = Color(0xFFCCD5DF)
+    private val lightSurface = Color(0xFFDBE2EA)
+    private val lightElevated = Color(0xFFC4CFDB)
+    private val lightInk = Color(0xFF19283B)
+
+    private fun lightAccent(color: Color): Color {
+        var result = color
+        // Retain the theme hue but avoid bright text against the softened light surfaces.
+        repeat(12) {
+            val l1 = result.luminance()
+            val l2 = lightElevated.luminance()
+            val contrast = (maxOf(l1, l2) + .05f) / (minOf(l1, l2) + .05f)
+            if (contrast >= 4.5f && l1 < l2) return result
+            result = lerp(result, lightInk, .18f)
+        }
+        return lightInk
+    }
+
     fun resolve(themeId: MiraThemeId, mode: AppearanceMode, systemDark: Boolean): MiraPalette {
         val base = darkPalettes[themeId] ?: darkPalettes.getValue(MiraThemeId.OCEAN_BLUE)
         val useLight = mode == AppearanceMode.LIGHT || (mode == AppearanceMode.SYSTEM && !systemDark)
@@ -146,12 +166,16 @@ object MiraThemeEngine {
             base
         } else {
             base.copy(
-                background = Color(0xFFF4F6FA),
-                surface = Color(0xFFFFFFFF),
-                surfaceElevated = Color(0xFFE9EEF5),
-                textPrimary = Color(0xFF0F172A),
-                textSecondary = Color(0xFF475569),
-                focusBorder = base.secondary
+                background = lightBackground,
+                surface = lightSurface,
+                surfaceElevated = lightElevated,
+                primary = lightAccent(base.primary),
+                secondary = lightAccent(base.secondary),
+                textPrimary = lightInk,
+                textSecondary = Color(0xFF35475D),
+                focusBorder = lightAccent(base.secondary),
+                gradientStart = lightAccent(base.gradientStart),
+                gradientEnd = lightAccent(base.gradientEnd)
             )
         }
         // Always guarantee text polarity opposes the background luminance.

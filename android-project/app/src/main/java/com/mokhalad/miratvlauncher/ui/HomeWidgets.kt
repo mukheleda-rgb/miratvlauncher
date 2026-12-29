@@ -42,7 +42,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 fun widgetLabel(id: HomeWidget, ar: Boolean): String = when (id) {
-    HomeWidget.MATCHES -> if (ar) "مباريات اليوم" else "Today's matches"
+    HomeWidget.MATCHES -> if (ar) "مباريات الفرق المفضلة" else "Favorite team matches"
     HomeWidget.PRAYER -> if (ar) "أوقات الصلاة" else "Prayer times"
     HomeWidget.NEWS -> if (ar) "الأخبار" else "News"
     HomeWidget.WEATHER -> if (ar) "الطقس" else "Weather"
@@ -133,14 +133,14 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
     Text(settings.favoriteTeams.joinToString(" · ") { it.name }, color = palette.primary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     FeedNotice(result, ar, palette)
     result.value?.let { fixtures ->
-        if (fixtures.isEmpty()) Text(if (ar) "لا توجد مباريات مؤكدة من المصدر اليوم" else "No matches returned by the source today", color = palette.textSecondary, fontSize = 12.sp)
+        if (fixtures.isEmpty()) Text(if (ar) "لا توجد مباريات مؤكدة خلال 7 أيام" else "No confirmed matches in the next 7 days", color = palette.textSecondary, fontSize = 12.sp)
         fixtures.take(if(compact) 1 else 5).forEach { f ->
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
                 if(settings.showTeamBadges) TeamBadge(f.homeBadge)
                 Text("${f.home} – ${f.away}", color = palette.textPrimary, fontSize = 13.sp, maxLines = 2,modifier=Modifier.weight(1f))
                 if(settings.showTeamBadges) TeamBadge(f.awayBadge)
             }
-            Text("${f.time} · ${f.score.ifBlank { f.league }}", color = palette.primary, fontSize = 12.sp)
+            Text("${f.displayTime(today)} · ${f.score.ifBlank { f.league }}", color = palette.primary, fontSize = 12.sp)
         }
     }
     Text(if (ar) "OpenFootball + TheSportsDB · تختلف التغطية حسب الدوري" else "OpenFootball + TheSportsDB · coverage varies by league", color = palette.textSecondary, fontSize = 10.sp)
@@ -180,7 +180,7 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
         }
     }
     if (failed) Text(if(ar) "لا يوجد متصفح لفتح الخبر" else "No browser available", color = palette.textSecondary, fontSize = 11.sp)
-    Text(if(settings.newsSource == NewsSource.BBC_ARABIC) "BBC عربي · RSS" else "BBC World · RSS", color=palette.textSecondary,fontSize=10.sp)
+    Text("${settings.newsSource.label(ar)} · RSS", color=palette.textSecondary,fontSize=10.sp)
 }
 @Composable
 private fun TeamBadge(url:String){
@@ -331,8 +331,8 @@ fun WidgetSettingsPanel(id: HomeWidget, settings: MiraSettings, palette: MiraPal
             }
             Button(onClick={viewModel.updateSettings{it.copy(prayerSchool=1-it.prayerSchool)}}){Text(if(settings.prayerSchool==0) l("العصر: قياسي","Asr: standard") else l("العصر: حنفي","Asr: Hanafi"))}
         }
-        if(id==HomeWidget.NEWS) NewsSource.entries.forEach { source ->
-            Button(onClick={viewModel.updateSettings{it.copy(newsSource=source)}}){Text((if(settings.newsSource==source)"✓ " else "")+if(source==NewsSource.BBC_ARABIC)"BBC عربي" else "BBC World")}
+        if(id==HomeWidget.NEWS) NewsSource.entries.sortedBy { it.name.endsWith("ENGLISH") }.forEach { source ->
+            Button(onClick={viewModel.updateSettings{it.copy(newsSource=source)}}){Text((if(settings.newsSource==source)"✓ " else "")+source.label(ar))}
         }
         Button(onClick={viewModel.updateSettings{if(id==HomeWidget.WEATHER)it.copy(showWeatherCard=false)else it.copy(visibleWidgets=it.visibleWidgets-id)};onDismiss()}){Text(if(id==HomeWidget.WEATHER)l("إخفاء الطقس","Hide weather")else l("إخفاء هذه الودجت","Hide this widget"))}
     }
