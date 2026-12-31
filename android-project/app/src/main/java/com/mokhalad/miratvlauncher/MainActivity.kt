@@ -21,6 +21,7 @@ import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mokhalad.miratvlauncher.ui.MiraLauncherRoot
 import com.mokhalad.miratvlauncher.ui.MiraNavDestination
+import com.mokhalad.miratvlauncher.ui.RemoteHoldReleaseGuard
 
 class MainActivity : AppCompatActivity() {
 
@@ -82,6 +83,7 @@ class MainActivity : AppCompatActivity() {
         if (RemoteKeyDiagnosticsBus.testerActive.value && !MiraAccessibilityService.serviceRunning.value) {
             RemoteKeyDiagnosticsBus.emit(diagnosticsMapper.toDiagnosticLog(event, false, viewModel.settings.value))
         }
+        if (RemoteHoldReleaseGuard.consume(event)) return true
         return super.dispatchKeyEvent(event)
     }
 

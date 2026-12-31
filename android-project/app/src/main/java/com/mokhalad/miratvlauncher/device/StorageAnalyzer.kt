@@ -17,14 +17,16 @@ data class StorageSummary(
     val availableBytes: Long,
     val largestApps: List<AppStorageEntry>,
     val accessibleDownloads: List<DownloadFileEntry>,
-    val exactAppSizesAvailable: Boolean
+    val exactAppSizesAvailable: Boolean,
+    val allAppSizes: Map<String, AppStorageEntry> = emptyMap()
 )
 
 data class AppStorageEntry(
     val packageName: String,
     val label: String,
     val sizeBytes: Long,
-    val isSystemApp: Boolean
+    val isSystemApp: Boolean,
+    val exact: Boolean = false
 )
 
 data class DownloadFileEntry(
@@ -52,6 +54,7 @@ class StorageAnalyzer(private val context: Context) {
         var measuredCount = 0
 
         val appSizes = apps.map { app ->
+            var exact = false
             val measuredSize = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && hasUsageStatsPermission && storageStats != null) {
                 runCatching {
                     val user = android.os.Process.myUserHandle()
@@ -61,6 +64,7 @@ class StorageAnalyzer(private val context: Context) {
                         user
                     )
                     measuredCount++
+                    exact = true
                     stats.appBytes + stats.dataBytes
                 }.getOrDefault(app.estimatedApkSizeBytes)
             } else {
@@ -70,9 +74,10 @@ class StorageAnalyzer(private val context: Context) {
                 packageName = app.packageName,
                 label = app.label,
                 sizeBytes = measuredSize,
-                isSystemApp = app.isSystemApp
+                isSystemApp = app.isSystemApp,
+                exact = exact
             )
-        }.sortedByDescending { it.sizeBytes }.take(20)
+        }.sortedByDescending { it.sizeBytes }
 
         val downloads = readAccessibleDownloads()
 
@@ -80,9 +85,10 @@ class StorageAnalyzer(private val context: Context) {
             totalBytes = total,
             usedBytes = used,
             availableBytes = avail,
-            largestApps = appSizes,
+            largestApps = appSizes.take(20),
             accessibleDownloads = downloads,
-            exactAppSizesAvailable = apps.isNotEmpty() && measuredCount == apps.size
+            exactAppSizesAvailable = apps.isNotEmpty() && measuredCount == apps.size,
+            allAppSizes = appSizes.associateBy { it.packageName }
         )
     }
 

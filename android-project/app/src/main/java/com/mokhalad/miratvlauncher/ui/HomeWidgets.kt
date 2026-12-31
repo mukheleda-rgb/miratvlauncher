@@ -1,6 +1,9 @@
 package com.mokhalad.miratvlauncher.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,9 +21,12 @@ import java.time.ZonedDateTime
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
@@ -41,12 +47,14 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 fun widgetLabel(id: HomeWidget, ar: Boolean): String = when (id) {
-    HomeWidget.MATCHES -> if (ar) "مباريات اليوم" else "Today's matches"
+    HomeWidget.MATCHES -> if (ar) "مباريات الفرق المفضلة" else "Favorite team matches"
     HomeWidget.PRAYER -> if (ar) "أوقات الصلاة" else "Prayer times"
     HomeWidget.NEWS -> if (ar) "الأخبار" else "News"
     HomeWidget.WEATHER -> if (ar) "الطقس" else "Weather"
     HomeWidget.DEVICE -> if (ar) "حالة التلفاز" else "TV status"
     HomeWidget.DATE -> if (ar) "التاريخ" else "Date"
+    HomeWidget.MEDIA -> if (ar) "التحكم بالوسائط" else "Media controls"
+    HomeWidget.RECOMMENDATIONS -> if (ar) "ترشيحات الأفلام والمسلسلات" else "Movie and series picks"
 }
 private fun widgetIcon(id: HomeWidget): ImageVector = when (id) {
     HomeWidget.MATCHES -> Icons.Default.SportsSoccer
@@ -55,6 +63,8 @@ private fun widgetIcon(id: HomeWidget): ImageVector = when (id) {
     HomeWidget.WEATHER -> Icons.Default.WbSunny
     HomeWidget.DEVICE -> Icons.Default.Tv
     HomeWidget.DATE -> Icons.Default.CalendarToday
+    HomeWidget.MEDIA -> Icons.Default.PlayCircle
+    HomeWidget.RECOMMENDATIONS -> Icons.Default.Movie
 }
 
 private data class FeedState<T>(val value: T? = null, val loading: Boolean = true, val error: Boolean = false, val updatedAt: Long = 0L)
@@ -100,6 +110,8 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
                     HomeWidget.PRAYER -> PrayerWidget(settings, today, ar, palette)
                     HomeWidget.NEWS -> NewsWidget(settings, ar, palette)
                     HomeWidget.WEATHER -> Unit
+                    HomeWidget.MEDIA -> MediaPlaybackWidget(palette, ar, showArtwork = true)
+                    HomeWidget.RECOMMENDATIONS -> ScreenRecommendationsWidget(palette, ar)
                     HomeWidget.DEVICE -> {
                         Text(if (ar) "المساحة المتاحة" else "Free storage", color = palette.textSecondary, fontSize = 12.sp)
                         Text("${ByteFormatter.format(info.storageAvailableBytes)} / ${ByteFormatter.format(info.storageTotalBytes)}", color = palette.textPrimary, fontSize = 15.sp)
@@ -117,26 +129,61 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
     if (result.loading && result.value == null) Text(if (ar) "جاري التحميل…" else "Loading…", color = palette.textSecondary, fontSize = 12.sp)
     if (result.error) Text(if (ar) "تعذر تحديث البيانات" else "Couldn't update data", color = palette.textSecondary, fontSize = 12.sp)
 }
-@Composable private fun MatchesWidget(settings: MiraSettings, today: LocalDate, ar: Boolean, palette: MiraPalette,sportsKey:String) {
+@Composable private fun MatchesWidget(
+    settings: MiraSettings, today: LocalDate, ar: Boolean, palette: MiraPalette,
+    sportsKey: String, compact: Boolean = false
+) {
     if (settings.favoriteTeams.isEmpty()) {
-        Text(if (ar) "اختر فريقاً أو أكثر من إعدادات الودجت" else "Choose one or more favorite teams", color = palette.textSecondary, fontSize = 12.sp)
+        Text(if (ar) "اختر فريقاً أو أكثر من إعدادات الودجت" else "Choose one or more favorite teams",
+            color = palette.textSecondary, fontSize = 12.sp)
         return
     }
-    val result = rememberFeed(Triple(settings.favoriteTeams,today,sportsKey), 30 * 60_000L) { DashboardFeeds.matches(settings.favoriteTeams, today,sportsKey) }
-    Text(settings.favoriteTeams.joinToString(" · ") { it.name }, color = palette.primary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    FeedNotice(result, ar, palette)
-    result.value?.let { fixtures ->
-        if (fixtures.isEmpty()) Text(if (ar) "لا توجد مباريات مؤكدة من المصدر اليوم" else "No matches returned by the source today", color = palette.textSecondary, fontSize = 12.sp)
-        fixtures.take(5).forEach { f ->
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                if(settings.showTeamBadges) TeamBadge(f.homeBadge)
-                Text("${f.home} – ${f.away}", color = palette.textPrimary, fontSize = 13.sp, maxLines = 2,modifier=Modifier.weight(1f))
-                if(settings.showTeamBadges) TeamBadge(f.awayBadge)
-            }
-            Text("${f.time} · ${f.score.ifBlank { f.league }}", color = palette.primary, fontSize = 12.sp)
-        }
+    val result = rememberFeed(Triple(settings.favoriteTeams, today, sportsKey), 30 * 60_000L) {
+        DashboardFeeds.matches(settings.favoriteTeams, today, sportsKey)
     }
-    Text(if (ar) "OpenFootball + TheSportsDB · تختلف التغطية حسب الدوري" else "OpenFootball + TheSportsDB · coverage varies by league", color = palette.textSecondary, fontSize = 10.sp)
+    FeedNotice(result, ar, palette)
+    val fixtures = result.value.orEmpty()
+    val index = rotatingMatchIndex(fixtures)
+    val fixture = fixtures.getOrNull(index)
+    if (fixture != null) {
+        Column(
+            Modifier.fillMaxWidth().testTag("matches-rotating-card"),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (settings.showTeamBadges) MatchTeamBadge(fixture.homeBadge, fixture.home, palette.primary,
+                    if (compact) 22.dp else 30.dp)
+                Text("${fixture.home} – ${fixture.away}", color = palette.textPrimary,
+                    fontSize = if (compact) 12.sp else 15.sp, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).testTag("matches-current-fixture"))
+                if (settings.showTeamBadges) MatchTeamBadge(fixture.awayBadge, fixture.away, palette.primary,
+                    if (compact) 22.dp else 30.dp)
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("${fixture.displayTime(today)} · ${fixture.score.ifBlank { fixture.league }}",
+                    color = palette.primary, fontSize = if (compact) 10.sp else 12.sp,
+                    maxLines = if (compact) 2 else 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f))
+                Text("${index + 1}/${fixtures.size}", color = palette.textSecondary,
+                    fontSize = 10.sp, maxLines = 1, modifier = Modifier.testTag("matches-page"))
+            }
+            if (fixtures.size > 1) LinearProgressIndicator(
+                progress = { (index + 1).toFloat() / fixtures.size },
+                color = palette.primary, trackColor = palette.surfaceElevated,
+                modifier = Modifier.fillMaxWidth().height(2.dp)
+            )
+        }
+    } else if (result.value != null) {
+        Text(if (ar) "لا توجد مباريات مؤكدة خلال 7 أيام" else "No confirmed matches in the next 7 days",
+            color = palette.textSecondary, fontSize = 12.sp)
+    }
+    if (!compact) Text(
+        if (ar) "OpenFootball + TheSportsDB · تختلف التغطية حسب الدوري"
+        else "OpenFootball + TheSportsDB · coverage varies by league",
+        color = palette.textSecondary, fontSize = 10.sp
+    )
 }
 @Composable private fun PrayerWidget(settings: MiraSettings, today: LocalDate, ar: Boolean, palette: MiraPalette) {
     val result = rememberFeed(listOf(settings.widgetCity,settings.widgetCountry,settings.prayerMethod,settings.prayerSchool,today), 60 * 60_000L) {
@@ -161,19 +208,84 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
     }}
     Text(if (ar) "AlAdhan · توقيت محسوب وقد يختلف محلياً" else "AlAdhan · calculated, may differ locally", color = palette.textSecondary, fontSize = 10.sp)
 }
-@Composable private fun NewsWidget(settings: MiraSettings, ar: Boolean, palette: MiraPalette) {
-    val context = LocalContext.current
-    var failed by remember { mutableStateOf(false) }
-    val result = rememberFeed(settings.newsSource, 20 * 60_000L) { DashboardFeeds.news(settings.newsSource) }
-    FeedNotice(result, ar, palette)
-    result.value.orEmpty().take(4).forEach { news ->
-        Surface(onClick = { failed = !openWeb(context, news.link) }, colors = ClickableSurfaceDefaults.colors(containerColor = palette.surfaceElevated.copy(alpha=.38f), focusedContainerColor = palette.surfaceElevated),
-            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)), border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp,palette.focusBorder), shape=RoundedCornerShape(8.dp)))) {
-            Text(news.title, color=palette.textPrimary, fontSize=12.sp, maxLines=3, overflow=TextOverflow.Ellipsis, modifier=Modifier.fillMaxWidth().padding(8.dp))
+/** Stable, readable category colors in both appearance modes. */
+internal fun newsCategoryColor(category: NewsCategory, dark: Boolean): Color = when (category) {
+    NewsCategory.SPORT -> if (dark) Color(0xFF86E5A0) else Color(0xFF176637)
+    NewsCategory.ECONOMY -> if (dark) Color(0xFFFFD16C) else Color(0xFF805100)
+    NewsCategory.TECHNOLOGY -> if (dark) Color(0xFF82CCFF) else Color(0xFF155D90)
+    NewsCategory.HEALTH -> if (dark) Color(0xFFFFA4B3) else Color(0xFFA12746)
+    NewsCategory.CULTURE -> if (dark) Color(0xFFD3B7FF) else Color(0xFF6C3EAA)
+    NewsCategory.WORLD -> if (dark) Color(0xFFFFAC85) else Color(0xFF9A3A17)
+    NewsCategory.GENERAL -> if (dark) Color(0xFFADE1DF) else Color(0xFF275E60)
+}
+
+@Composable
+internal fun rotatingNewsIndex(headlines: List<NewsHeadline>, seconds: Int): Int {
+    // Keep the current position across transient refreshes; reset only when the queue changes.
+    var index by remember(headlines) { mutableIntStateOf(0) }
+    LaunchedEffect(headlines, seconds) {
+        if (headlines.size < 2) return@LaunchedEffect
+        while (true) {
+            delay(seconds.coerceIn(5, 60) * 1000L)
+            index = newsIndex(index, headlines.size)
         }
     }
-    if (failed) Text(if(ar) "لا يوجد متصفح لفتح الخبر" else "No browser available", color = palette.textSecondary, fontSize = 11.sp)
-    Text(if(settings.newsSource == NewsSource.BBC_ARABIC) "BBC عربي · RSS" else "BBC World · RSS", color=palette.textSecondary,fontSize=10.sp)
+    return index
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable private fun NewsWidget(settings: MiraSettings, ar: Boolean, palette: MiraPalette, compact: Boolean = false) {
+    val context = LocalContext.current
+    var failed by remember { mutableStateOf(false) }
+    val sources = settings.effectiveNewsSources()
+    val result = rememberFeed(sources, 20 * 60_000L) { DashboardFeeds.news(sources) }
+    FeedNotice(result, ar, palette)
+    val headlines = result.value.orEmpty()
+    val index = rotatingNewsIndex(headlines, settings.newsRotationSeconds)
+    val news = headlines.getOrNull(index)
+    if (news != null) {
+        val accent = newsCategoryColor(news.category, palette.isDark)
+        val ticker = settings.newsDisplayMode == NewsDisplayMode.TICKER
+        Surface(
+            onClick = { failed = !openWeb(context, news.link) },
+            modifier = Modifier.fillMaxWidth().testTag("news-rotating-card")
+                .semantics { contentDescription = "${news.source.label(ar)}: ${news.title}" },
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = palette.surfaceElevated.copy(alpha = .38f),
+                focusedContainerColor = palette.surfaceElevated
+            ),
+            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+            border = ClickableSurfaceDefaults.border(
+                focusedBorder = Border(BorderStroke(2.dp, palette.focusBorder), shape = RoundedCornerShape(8.dp))
+            )
+        ) {
+            Column(Modifier.fillMaxWidth().padding(if (compact) 5.dp else 9.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(Modifier.size(7.dp).background(accent, RoundedCornerShape(8.dp)))
+                    Text(news.category.label(ar), color = accent, fontSize = 10.sp, maxLines = 1)
+                    Text(news.source.label(ar), color = palette.textSecondary,
+                        fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (!compact) Text("${index + 1}/${headlines.size}", color = palette.textSecondary, fontSize = 10.sp)
+                }
+                Text(news.title, color = accent,
+                    fontSize = if (compact) 12.sp else 14.sp,
+                    maxLines = if (ticker) 1 else if (compact) 2 else 3,
+                    overflow = if (ticker) TextOverflow.Clip else TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().testTag("news-current-headline")
+                        .then(if (ticker) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier))
+                if (!compact) {
+                    LinearProgressIndicator(
+                        progress = { (index + 1).toFloat() / headlines.size },
+                        color = accent, trackColor = palette.surfaceElevated,
+                        modifier = Modifier.fillMaxWidth().height(2.dp)
+                    )
+                }
+            }
+        }
+    }
+    if (failed) Text(if (ar) "لا يوجد متصفح لفتح الخبر" else "No browser available",
+        color = palette.textSecondary, fontSize = 11.sp)
 }
 @Composable
 private fun TeamBadge(url:String){
@@ -186,7 +298,7 @@ fun HeaderWeather(settings:MiraSettings,ar:Boolean,palette:MiraPalette,onConfigu
     }
     val weather=result.value
     val icon=when(weather?.descriptionCode ?: -1){0->Icons.Default.WbSunny;in 51..99->Icons.Default.Grain;else->Icons.Default.Cloud}
-    Surface(onClick=onConfigure,onLongClick=onConfigure,modifier=Modifier.remoteReleaseClick(onConfigure,onConfigure),
+    Surface(onClick=onConfigure,onLongClick=onConfigure,modifier=Modifier.testTag("mira-weather").remoteReleaseClick(onConfigure,onConfigure),
         colors=ClickableSurfaceDefaults.colors(containerColor=androidx.compose.ui.graphics.Color.Transparent,focusedContainerColor=palette.surfaceElevated.copy(alpha=LocalButtonOpacity.current)),
         border=ClickableSurfaceDefaults.border(focusedBorder=Border(BorderStroke(2.dp,palette.focusBorder),shape=RoundedCornerShape(12.dp))),
         shape=ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp))){
@@ -249,6 +361,9 @@ fun WidgetSettingsPanel(id: HomeWidget, settings: MiraSettings, palette: MiraPal
         }
     }
     FloatingMenu(widgetLabel(id,ar),palette,ar,onDismiss) {
+        if (id == HomeWidget.MEDIA) MediaAccessSettings(palette, ar)
+        if (id == HomeWidget.RECOMMENDATIONS) HeroRecommendationsSettings(viewModel, palette, ar)
+
         if (id == HomeWidget.MATCHES) {
             Text(l("الفرق المختارة", "Selected teams") + " (${settings.favoriteTeams.size})", color = palette.primary)
             settings.favoriteTeams.forEach { team ->
@@ -321,9 +436,121 @@ fun WidgetSettingsPanel(id: HomeWidget, settings: MiraSettings, palette: MiraPal
             }
             Button(onClick={viewModel.updateSettings{it.copy(prayerSchool=1-it.prayerSchool)}}){Text(if(settings.prayerSchool==0) l("العصر: قياسي","Asr: standard") else l("العصر: حنفي","Asr: Hanafi"))}
         }
-        if(id==HomeWidget.NEWS) NewsSource.entries.forEach { source ->
-            Button(onClick={viewModel.updateSettings{it.copy(newsSource=source)}}){Text((if(settings.newsSource==source)"✓ " else "")+if(source==NewsSource.BBC_ARABIC)"BBC عربي" else "BBC World")}
+        if (id == HomeWidget.NEWS) {
+            Text(l("طريقة عرض الأخبار", "News display"), color = palette.primary)
+            Choices(NewsDisplayMode.entries, settings.newsDisplayMode, { mode ->
+                if (mode == NewsDisplayMode.CARDS) l("بطاقات متغيرة", "Rotating cards")
+                else l("شريط متحرك", "Scrolling ticker")
+            }) { mode -> viewModel.updateSettings { it.copy(newsDisplayMode = mode) } }
+            NumberControl(l("مدة عرض الخبر بالثواني", "Seconds per headline"),
+                settings.newsRotationSeconds, 5..60, 5) { seconds ->
+                viewModel.updateSettings { it.copy(newsRotationSeconds = seconds) }
+            }
+            val selected = settings.effectiveNewsSources()
+            Text(l("مصادر الأخبار (اختيار متعدد)", "News sources (multiple selection)") +
+                " (${selected.size})", color = palette.primary)
+            NewsSource.entries.sortedWith(compareBy<NewsSource> { it.name.endsWith("ENGLISH") }
+                .thenBy { it.ordinal }).forEach { source ->
+                val chosen = source in selected
+                Button(onClick = {
+                    viewModel.updateSettings { current ->
+                        val active = current.effectiveNewsSources()
+                        val updated = if (source in active) active - source else active + source
+                        if (updated.isEmpty()) current else current.copy(newsSources = updated)
+                    }
+                }, enabled = !chosen || selected.size > 1, modifier = Modifier.fillMaxWidth()) {
+                    Text(source.label(ar), Modifier.weight(1f))
+                    Icon(if (chosen) Icons.Default.Check else Icons.Default.Add,
+                        if (chosen) l("محدد", "Selected") else l("إضافة", "Add"))
+                }
+            }
         }
         Button(onClick={viewModel.updateSettings{if(id==HomeWidget.WEATHER)it.copy(showWeatherCard=false)else it.copy(visibleWidgets=it.visibleWidgets-id)};onDismiss()}){Text(if(id==HomeWidget.WEATHER)l("إخفاء الطقس","Hide weather")else l("إخفاء هذه الودجت","Hide this widget"))}
     }
+}
+
+/** Compact variants use the same live providers and settings as the classic dashboard. */
+@Composable
+internal fun DesignWidgetBody(
+    id: HomeWidget, settings: MiraSettings, palette: MiraPalette, ar: Boolean,
+    info: DeviceInfoSnapshot, sportsKey: String
+) {
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            today = LocalDate.now()
+            delay(60_000L)
+        }
+    }
+    when (id) {
+        HomeWidget.MATCHES -> MatchesWidget(settings, today, ar, palette, sportsKey, compact = true)
+        HomeWidget.PRAYER -> DesignPrayer(settings, palette, ar, timeline = false)
+        HomeWidget.NEWS -> NewsWidget(settings, ar, palette, compact = true)
+        HomeWidget.DEVICE -> Text(
+            ByteFormatter.format(info.storageAvailableBytes),
+            fontSize = 18.sp, color = palette.textPrimary
+        )
+        HomeWidget.DATE -> Text(
+            today.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", if (ar) Locale("ar") else Locale.ENGLISH)),
+            fontSize = 16.sp, color = palette.textPrimary
+        )
+        HomeWidget.WEATHER -> Unit
+        HomeWidget.MEDIA -> MediaPlaybackWidget(palette, ar, showArtwork = true)
+        HomeWidget.RECOMMENDATIONS -> ScreenRecommendationsWidget(palette, ar)
+    }
+}
+
+@Composable
+internal fun DesignPrayer(settings: MiraSettings, palette: MiraPalette, ar: Boolean, timeline: Boolean) {
+    var now by remember { mutableStateOf(ZonedDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = ZonedDateTime.now()
+            delay(1_000L)
+        }
+    }
+    val today = now.toLocalDate()
+    val result = rememberFeed(
+        listOf(settings.widgetCity, settings.widgetCountry, settings.prayerMethod, settings.prayerSchool, today),
+        60 * 60_000L
+    ) {
+        DashboardFeeds.prayer(settings.widgetCity, settings.widgetCountry,
+            settings.prayerMethod, settings.prayerSchool, today)
+    }
+    val labels = mapOf("Fajr" to "الفجر", "Dhuhr" to "الظهر", "Asr" to "العصر",
+        "Maghrib" to "المغرب", "Isha" to "العشاء")
+    fun label(key: String) = if (ar) labels[key] ?: key else key
+    val schedule = result.value
+    val countdown = schedule?.let { prayerCountdown(it.prayers, now) }
+    FeedNotice(result, ar, palette)
+    if (timeline && schedule != null) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            schedule.today.filter { it.key != "Sunrise" }.forEach { prayer ->
+                val active = countdown?.next?.key == prayer.key
+                Column(
+                    Modifier.weight(1f).background(
+                        if (active) palette.primary.copy(alpha = .22f) else palette.surfaceElevated.copy(alpha = .35f),
+                        RoundedCornerShape(9.dp)
+                    ).padding(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(label(prayer.key), color = if (active) palette.primary else palette.textSecondary,
+                        fontSize = 12.sp, maxLines = 1)
+                    Text(prayer.time, color = palette.textPrimary, fontSize = 16.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+    countdown?.let {
+        val remaining = String.format(Locale.US, "%02d:%02d:%02d",
+            it.seconds / 3600, it.seconds % 3600 / 60, it.seconds % 60)
+        Text(label(it.next.key) + " · " + remaining, color = palette.primary,
+            fontSize = if (timeline) 12.sp else 18.sp, maxLines = 1)
+        LinearProgressIndicator(progress = { it.progress }, modifier = Modifier.fillMaxWidth(),
+            color = palette.primary, trackColor = palette.surfaceElevated)
+    }
+    if (schedule == null && !result.loading && !result.error) {
+        Text(if(ar) "لا توجد بيانات" else "No data", color = palette.textSecondary, fontSize = 12.sp)
+    }
+    Text(if (ar) "AlAdhan · توقيت محسوب" else "AlAdhan · calculated", color = palette.textSecondary, fontSize = 10.sp)
 }

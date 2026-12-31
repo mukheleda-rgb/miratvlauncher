@@ -5,15 +5,18 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
-import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +38,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import android.view.Window
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -53,26 +59,48 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Activation is deliberately dispatched on key-up, never on the repeat/down event.
- * This prevents the release belonging to a long press from activating a new dialog button. */
+/** Fire a supported D-pad hold at the shared threshold, not at key release.
+ * A guarded release cannot click a newly opened dialog or another focused card. */
 fun Modifier.remoteReleaseClick(onClick: () -> Unit, onLongClick: () -> Unit): Modifier = composed {
-    var downAt by remember { mutableLongStateOf(-1L) }
+    var pending by remember { mutableStateOf<RemoteHeldPress?>(null) }
     val short by rememberUpdatedState(onClick)
     val long by rememberUpdatedState(onLongClick)
-    this.onFocusChanged { if (!it.hasFocus) downAt = -1L }
+    LaunchedEffect(pending) {
+        val held = pending ?: return@LaunchedEffect
+        delay(REMOTE_LONG_PRESS_MS)
+        if (pending == held) {
+            RemoteHoldReleaseGuard.arm(held)
+            pending = null
+            long()
+        }
+    }
+    this.onFocusChanged { if (!it.hasFocus) pending = null }
         .onPreviewKeyEvent { event ->
             val e = event.nativeKeyEvent
-            if (e.keyCode !in setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A)) return@onPreviewKeyEvent false
+            if (!isRemoteActivationKey(e.keyCode)) return@onPreviewKeyEvent false
+            if (RemoteHoldReleaseGuard.consume(e)) {
+                pending = null
+                return@onPreviewKeyEvent true
+            }
             when (e.action) {
                 KeyEvent.ACTION_DOWN -> {
-                    if (e.repeatCount == 0 || downAt < 0) downAt = e.eventTime
+                    if (e.repeatCount == 0) {
+                        pending = RemoteHeldPress(e.keyCode, e.deviceId, e.downTime)
+                    } else if (e.isLongPress) {
+                        pending?.let { held ->
+                            RemoteHoldReleaseGuard.arm(held)
+                            pending = null
+                            long()
+                        }
+                    }
                     true
                 }
                 KeyEvent.ACTION_UP -> {
-                    val start = downAt
-                    downAt = -1L
-                    if (start >= 0 && !e.isCanceled) {
-                        if (e.eventTime - start >= 500L) long() else short()
+                    val held = pending
+                    pending = null
+                    if (held != null && held.keyCode == e.keyCode && held.deviceId == e.deviceId && !e.isCanceled) {
+                        // Fallback if rendering blocked the timer until the release.
+                        if (e.eventTime - held.downTime >= REMOTE_LONG_PRESS_MS) long() else short()
                     }
                     true
                 }
@@ -82,6 +110,7 @@ fun Modifier.remoteReleaseClick(onClick: () -> Unit, onLongClick: () -> Unit): M
 }
 
 val LocalButtonOpacity = compositionLocalOf { .84f }
+internal val LocalCompactHeader = compositionLocalOf { false }
 
 @Composable
 internal fun Button(onClick:()->Unit,modifier:Modifier=Modifier,enabled:Boolean=true,content:@Composable RowScope.()->Unit){
@@ -102,12 +131,19 @@ fun TvIconAction(icon: ImageVector, label: String, palette: MiraPalette, onClick
                  modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null,
                  tint: androidx.compose.ui.graphics.Color = palette.textPrimary) {
     val input = if (onLongClick != null) modifier.remoteReleaseClick(onClick, onLongClick) else modifier
+    val tap by rememberUpdatedState(onClick)
+    val hold by rememberUpdatedState(onLongClick)
+    // Explicit touch/air-mouse handling alongside TV remote keys.
+    val hasHold = onLongClick != null
+    val touch = Modifier.pointerInput(hasHold) {
+        detectTapGestures(onTap = { tap() }, onLongPress = if (hasHold) ({ hold?.invoke() }) else null)
+    }
     Surface(onClick = onClick, onLongClick = onLongClick,
-        modifier = input.size(40.dp),
+        modifier = input.size(if (LocalCompactHeader.current) 29.dp else 40.dp),
         colors = ClickableSurfaceDefaults.colors(containerColor = palette.surface.copy(alpha=LocalButtonOpacity.current), focusedContainerColor = palette.surfaceElevated.copy(alpha = LocalButtonOpacity.current.coerceAtLeast(.12f))),
         border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, palette.focusBorder), shape = CircleShape)),
         shape = ClickableSurfaceDefaults.shape(CircleShape)) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(icon, label, tint = tint, modifier = Modifier.size(21.dp)) }
+        Box(Modifier.fillMaxSize().then(touch), contentAlignment = Alignment.Center) { Icon(icon, label, tint = tint, modifier = Modifier.size(if (LocalCompactHeader.current) 17.dp else 21.dp)) }
     }
 }
 
@@ -131,20 +167,75 @@ data class NetworkIndicator(val wifi: Boolean = false, val ethernet: Boolean = f
 
 @Composable
 fun FloatingMenu(title: String, palette: MiraPalette, ar: Boolean, onDismiss: () -> Unit,
+                 dismissOnOutsideClick: Boolean = true,
                  content: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        val focus = remember { FocusRequester() }
-        LaunchedEffect(Unit) { delay(120); runCatching { focus.requestFocus() } }
-        Box(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 20.dp), contentAlignment = Alignment.TopEnd) {
-            Column(Modifier.widthIn(max = 550.dp).fillMaxWidth(.9f).heightIn(max = 480.dp)
-                .background(palette.surface, RoundedCornerShape(22.dp)).padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, color = palette.primary, fontSize = 20.sp, modifier = Modifier.weight(1f))
-                    TvIconAction(Icons.Default.Close, if (ar) "إغلاق" else "Close", palette, onDismiss, Modifier.focusRequester(focus))
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(
+        usePlatformDefaultWidth = false, dismissOnClickOutside = dismissOnOutsideClick)) {
+        // A separate dialog window can receive the key-up/repeats of the press
+        // that opened it before Compose establishes its first focused child.
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        DisposableEffect(window) {
+            val original = window?.callback
+            val activation = MenuActivationGate()
+            val callback = original?.let { previous ->
+                object : Window.Callback by previous {
+                    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                        if (RemoteHoldReleaseGuard.consume(event)) return true
+                        if (isRemoteActivationKey(event.keyCode) && activation.consume(
+                                RemoteHeldPress(event.keyCode, event.deviceId, event.downTime),
+                                event.action == KeyEvent.ACTION_DOWN,
+                                event.action == KeyEvent.ACTION_UP, event.repeatCount)) return true
+                        return previous.dispatchKeyEvent(event)
+                    }
                 }
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
             }
+            if (callback != null) window?.callback = callback
+            onDispose {
+                if (window != null && window.callback === callback && original != null) window.callback = original
+            }
+        }
+        FloatingMenuBody(title, palette, ar, onDismiss, content = content)
+    }
+}
+
+/** Keep the wallpaper menu in the launcher's own window: a remote press
+ * cannot be retargeted to a newly created dialog window during a hold. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun InlineQuickMenu(title: String, palette: MiraPalette, ar: Boolean,
+                               onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    BackHandler { onDismiss() }
+    val activation = remember { MenuActivationGate() }
+    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .45f))
+        .pointerInput(Unit) { detectTapGestures(onTap = {}) }
+        .onPreviewKeyEvent { event ->
+            val e = event.nativeKeyEvent
+            RemoteHoldReleaseGuard.consume(e) || (isRemoteActivationKey(e.keyCode) &&
+                activation.consume(RemoteHeldPress(e.keyCode, e.deviceId, e.downTime),
+                    e.action == KeyEvent.ACTION_DOWN, e.action == KeyEvent.ACTION_UP, e.repeatCount))
+        }
+        .focusProperties { exit = { FocusRequester.Cancel } }
+        .focusGroup()) {
+        FloatingMenuBody(title, palette, ar, onDismiss, content = content)
+    }
+}
+
+@Composable
+private fun FloatingMenuBody(title: String, palette: MiraPalette, ar: Boolean,
+                             onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(120); runCatching { focus.requestFocus() } }
+    Box(Modifier.fillMaxSize().onPreviewKeyEvent { RemoteHoldReleaseGuard.consume(it.nativeKeyEvent) }
+        .padding(horizontal = 20.dp, vertical = 20.dp), contentAlignment = Alignment.TopEnd) {
+        Column(Modifier.widthIn(max = 550.dp).fillMaxWidth(.9f).heightIn(max = 480.dp)
+            .background(palette.surface, RoundedCornerShape(22.dp)).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, color = palette.primary, fontSize = 20.sp, modifier = Modifier.weight(1f))
+                TvIconAction(Icons.Default.Close, if (ar) "إغلاق" else "Close", palette, onDismiss, Modifier.focusRequester(focus))
+            }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
         }
     }
 }
@@ -186,10 +277,18 @@ fun LayoutChooser(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vie
     FloatingMenu(if (ar) "طريقة العرض" else "App layout", palette, ar, onDismiss) {
         Text(if(ar)"ترتيب التطبيقات" else "Arrangement",color=palette.primary)
         AppLayoutStyle.available.forEach { style ->
-            Button(onClick = { viewModel.updateSettings { it.copy(layoutStyle = style) } }, modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = { viewModel.updateSettings { it.withActiveHomeLayout(style) } }, modifier = Modifier.fillMaxWidth()) {
                 Icon(when(style) { AppLayoutStyle.LIST -> Icons.Default.ViewList; AppLayoutStyle.HORIZONTAL_ROWS -> Icons.Default.ViewStream; else -> Icons.Default.GridView }, null)
                 Spacer(Modifier.width(12.dp)); Text(layoutLabel(style, ar), Modifier.weight(1f))
-                if (settings.layoutStyle == style) Icon(Icons.Default.Check, null)
+                if (settings.activeHomeLayout() == style) Icon(Icons.Default.Check, null)
+            }
+        }
+        Text(if (ar) "فرز التطبيقات حسب" else "Sort apps by", color = palette.primary)
+        AppSortOrder.entries.forEach { order ->
+            Button(onClick = { viewModel.updateSettings { it.copy(sortOrder = order) } },
+                modifier = Modifier.fillMaxWidth()) {
+                Text(order.label(ar), modifier = Modifier.weight(1f))
+                if (settings.sortOrder == order) Icon(Icons.Default.Check, null)
             }
         }
         Text(if(ar)"شكل أيقونة التطبيق" else "Tile appearance",color=palette.primary)
@@ -251,60 +350,10 @@ fun WallpaperPopup(settings: MiraSettings, palette: MiraPalette, ar: Boolean, vi
             message = if (ok) (if (ar) "تم تصدير الصورة؛ احتفظ بنسبة المصدر والترخيص." else "Image exported; retain source credit and license.") else (if (ar) "تعذر حفظ الصورة" else "Export failed")
         }
     }
-    val googlePhotoSingle = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) viewModel.importProviderImage(uri, WallpaperSource.GOOGLE_PHOTOS)
-    }
-    val googlePhotoMulti = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
-        if (uris.isNotEmpty()) viewModel.importProviderImages(uris, WallpaperSource.GOOGLE_PHOTOS)
-    }
-    val googleDocSingle = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) viewModel.importProviderImage(uri, WallpaperSource.GOOGLE_PHOTOS)
-    }
-    val googleDocMulti = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) viewModel.importProviderImages(uris, WallpaperSource.GOOGLE_PHOTOS)
-    }
     fun l(a: String, e: String) = if (ar) a else e
-    fun pickGoogleSingle() {
-        val ok = runCatching { googlePhotoSingle.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }.isSuccess
-        if (!ok) runCatching { googleDocSingle.launch(arrayOf("image/*")) }.onFailure { message = l("لا يوجد منتقي صور متوافق على الجهاز", "No compatible photo picker is available") }
-    }
-    fun pickGoogleMulti() {
-        val ok = runCatching { googlePhotoMulti.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }.isSuccess
-        if (!ok) runCatching { googleDocMulti.launch(arrayOf("image/*")) }.onFailure { message = l("لا يوجد منتقي صور متوافق على الجهاز", "No compatible photo picker is available") }
-    }
-    FloatingMenu(l("الخلفيات المتجددة", "Online wallpapers"), palette, ar, onDismiss) {
+    InlineQuickMenu(l("الخلفيات المتجددة", "Online wallpapers"), palette, ar, onDismiss) {
         val status by viewModel.statusMessage.collectAsStateWithLifecycle()
         if(status!=null)Text(status.orEmpty(),color=palette.textSecondary,fontSize=12.sp)
-        Text(l("صور غوغل (حسابك الشخصي)", "Google Photos (your library)"), color = palette.primary)
-        Button(onClick = { pickGoogleSingle() }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Default.PhotoLibrary, null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(l("اختيار صورة من صور غوغل", "Pick a photo from Google Photos"))
-        }
-        Button(onClick = { pickGoogleMulti() }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Default.Collections, null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(l("اختيار عدة صور للتبديل (حتى 20)", "Pick multiple photos to cycle (up to 20)"))
-        }
-        Button(onClick = { if (!openGooglePhotos(context)) message = l("تعذر فتح صور غوغل على هذا الجهاز", "Could not open Google Photos on this device") }, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Default.OpenInNew, null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(l("فتح تطبيق / موقع صور غوغل", "Open Google Photos app / web"))
-        }
-        val savedGoogleCount = settings.savedOnlineWallpapers.count { it.source == WallpaperSource.GOOGLE_PHOTOS }
-        if (savedGoogleCount > 1) {
-            Button(onClick = { viewModel.nextWallpaper() }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
-                Text(l("الصورة التالية من صور غوغل ($savedGoogleCount محفوظة)", "Next saved Google Photo ($savedGoogleCount saved)"))
-            }
-        }
-        Text(
-            l(
-                "تُنسخ الصور المختارة محلياً داخل التطبيق لتبقى ثابتة بعد إعادة التشغيل. يعمل اختيار صور غوغل عبر منتقي النظام (أو ملفات الجهاز كبديل عند عدم توفره على نظام التلفاز).",
-                "Selected photos are copied inside the app so they persist after reboots. Uses the system Photo Picker (with file picker fallback if unavailable on your TV ROM)."
-            ),
-            fontSize = 11.sp,
-            color = palette.textSecondary
-        )
         Text(l("مصادر مباشرة","Direct sources"),color=palette.primary)
         WallpaperSource.direct.forEach { source ->
             Button(onClick = { chosen=source;viewModel.refreshOnlineWallpaper(source) },
@@ -346,11 +395,21 @@ fun openWeb(context: Context, url: String): Boolean = runCatching {
     true
 }.getOrDefault(false)
 
-fun openGooglePhotos(context: Context): Boolean {
-    val launch = runCatching {
-        context.packageManager.getLaunchIntentForPackage("com.google.android.apps.photos")
-            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }.getOrNull()
-    if (launch != null && runCatching { context.startActivity(launch) }.isSuccess) return true
-    return openWeb(context, "https://photos.google.com/")
+@Composable
+internal fun HomeSearchPopup(query: String, onQueryChange: (String) -> Unit,
+    palette: MiraPalette, ar: Boolean, onDismiss: () -> Unit) {
+    var draft by remember(query) { mutableStateOf(query) }
+    FloatingMenu(if (ar) "بحث عن تطبيق" else "Search apps", palette, ar, onDismiss) {
+        OutlinedTextField(value = draft, onValueChange = { draft = it }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text(if (ar) "اسم التطبيق" else "App name") })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onQueryChange(draft.trim()); onDismiss() }) {
+                Text(if (ar) "بحث" else "Search")
+            }
+            Button(onClick = { onQueryChange(""); onDismiss() }) {
+                Text(if (ar) "مسح البحث" else "Clear search")
+            }
+        }
+    }
 }

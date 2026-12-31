@@ -75,8 +75,9 @@ private fun JSONObject.clean(key: String): String = optString(key).takeUnless { 
 private fun cleanHtml(text: String) = Html.fromHtml(text, Html.FROM_HTML_MODE_LEGACY).toString().trim().take(240)
 internal data class WallpaperCandidate(val url: String, val title: String, val creator: String, val license: String, val page: String, val assetManifest: Boolean = false)
 
-class OnlineWallpaperRepository(private val context: Context) {
-    private val folder = File(context.filesDir, "online-wallpapers")
+class OnlineWallpaperRepository(private val context: Context, screensaver: Boolean = false) {
+    private val namespace = if (screensaver) "screensaver-online-wallpapers" else "online-wallpapers"
+    private val folder = File(context.filesDir, namespace)
     fun file(asset: OnlineWallpaper?): File? {
         val name = asset?.fileName ?: return null
         if (!name.matches(Regex("wall_[0-9a-f-]+\\.jpg"))) return null
@@ -119,21 +120,12 @@ class OnlineWallpaperRepository(private val context: Context) {
     }
     suspend fun next(source: WallpaperSource, excludedTitle: String?): OnlineWallpaper = withContext(Dispatchers.IO) {
         val candidates = when (source) {
-            WallpaperSource.NASA_EPIC -> nasaEpic()
             WallpaperSource.BING -> bing()
-            WallpaperSource.NASA_IMAGES -> nasaImages()
             WallpaperSource.PICSUM -> picsum()
-            WallpaperSource.WIKIMEDIA_POTD -> wikimediaPotd()
-            WallpaperSource.COMMONS -> commons()
-            WallpaperSource.OPENVERSE -> openverse()
-            WallpaperSource.ART_INSTITUTE -> artInstitute()
-            WallpaperSource.MET_MUSEUM -> metMuseum()
-            WallpaperSource.CLEVELAND_ART -> clevelandArt()
-            WallpaperSource.LOC_PHOTOS -> locPhotos()
             else -> error("No supported direct image API")
         }.distinctBy { it.title }.let { images ->
             // Dated archives advance in order instead of repeating randomly.
-            if(source==WallpaperSource.BING || source==WallpaperSource.WIKIMEDIA_POTD) {
+            if(source==WallpaperSource.BING) {
                 val start=images.indexOfFirst{it.title==excludedTitle}
                 (images.drop(start+1)+images.take((start+1).coerceAtLeast(0))).filter{it.title!=excludedTitle}
             } else images.filter { it.title != excludedTitle }.shuffled()
@@ -160,7 +152,7 @@ class OnlineWallpaperRepository(private val context: Context) {
         folder.listFiles()?.filter { it.name.startsWith("wall_") && it.name !in keep && System.currentTimeMillis() - it.lastModified() > 60_000 }?.forEach { it.delete() }
     }
     private fun stockMetadata(source: WallpaperSource, ttl:Long=24*60*60_000L, load: ()->JSONObject): JSONObject {
-        val cache=File(context.cacheDir,"wallpaper_${source.name}.json")
+        val cache=File(context.cacheDir,"${if (namespace == "online-wallpapers") "wallpaper" else "screensaver_wallpaper"}_${source.name}.json")
         if(cache.isFile && System.currentTimeMillis()-cache.lastModified()<ttl) {
             runCatching { JSONObject(cache.readText()) }.getOrNull()?.let { return it }
         }
@@ -313,7 +305,14 @@ class OnlineWallpaperRepository(private val context: Context) {
 
 }
 
-data class Fixture(val id: String, val home: String, val away: String, val time: String, val league: String, val score: String, val homeBadge: String = "", val awayBadge: String = "")
+data class Fixture(
+    val id: String, val home: String, val away: String, val time: String, val league: String,
+    val score: String, val homeBadge: String = "", val awayBadge: String = "",
+    val date: LocalDate? = null
+) {
+    fun displayTime(today: LocalDate): String =
+        if (date == null || date == today) time else "${date.format(DateTimeFormatter.ofPattern("dd/MM"))} · $time"
+}
 data class PrayerTime(val key: String, val time: String)
 data class ScheduledPrayer(val key: String, val at: ZonedDateTime)
 data class PrayerSchedule(val today: List<PrayerTime>, val prayers: List<ScheduledPrayer>)
@@ -328,7 +327,193 @@ fun prayerCountdown(schedule: List<ScheduledPrayer>, now: ZonedDateTime): Prayer
 }
 data class SportsLeague(val id:String,val name:String,val alternate:String="")
 data class DetectedCity(val city:String,val country:String)
-data class NewsHeadline(val title: String, val link: String)
+enum class NewsCategory { GENERAL, SPORT, ECONOMY, TECHNOLOGY, HEALTH, CULTURE, WORLD }
+
+data class NewsHeadline(
+    val title: String,
+    val link: String,
+    val source: NewsSource = NewsSource.BBC_ARABIC,
+    val category: NewsCategory = NewsCategory.GENERAL
+)
+
+fun NewsCategory.label(ar: Boolean): String = when (this) {
+    NewsCategory.GENERAL -> if (ar) "عام" else "General"
+    NewsCategory.SPORT -> if (ar) "رياضة" else "Sports"
+    NewsCategory.ECONOMY -> if (ar) "اقتصاد" else "Economy"
+    NewsCategory.TECHNOLOGY -> if (ar) "تقنية وعلوم" else "Tech & science"
+    NewsCategory.HEALTH -> if (ar) "صحة" else "Health"
+    NewsCategory.CULTURE -> if (ar) "ثقافة وفنون" else "Culture"
+    NewsCategory.WORLD -> if (ar) "عالم وسياسة" else "World"
+}
+
+internal fun NewsSource.section(): NewsCategory? = when (this) {
+    NewsSource.FRANCE24_SPORT_ARABIC, NewsSource.BBC_SPORT_ENGLISH,
+    NewsSource.FRANCE24_SPORT_ENGLISH -> NewsCategory.SPORT
+    NewsSource.FRANCE24_ECONOMY_ARABIC, NewsSource.BBC_BUSINESS_ENGLISH,
+    NewsSource.FRANCE24_BUSINESS_ENGLISH -> NewsCategory.ECONOMY
+    NewsSource.BBC_TECH_ENGLISH -> NewsCategory.TECHNOLOGY
+    NewsSource.BBC_HEALTH_ENGLISH -> NewsCategory.HEALTH
+    NewsSource.FRANCE24_CULTURE_ARABIC, NewsSource.BBC_CULTURE_ENGLISH -> NewsCategory.CULTURE
+    NewsSource.BBC_ENGLISH -> NewsCategory.WORLD
+    else -> null
+}
+
+/** Prefer a provider's actual section and RSS metadata; fall back to conservative title/path cues. */
+internal fun newsCategory(source: NewsSource, metadata: String, title: String, url: String): NewsCategory {
+    source.section()?.let { return it }
+    val value = (metadata + " " + title + " " + runCatching { java.net.URI(url).path }.getOrDefault(""))
+        .lowercase(java.util.Locale.ROOT)
+    fun matches(pattern: String) = Regex(pattern, RegexOption.IGNORE_CASE).containsMatchIn(value)
+    return when {
+        matches("رياض[ةي]|كرة القدم|كأس العالم|الدوري|مباراة|بطولة|\\b(sport|sports|football|soccer|tennis|olympics)\\b") -> NewsCategory.SPORT
+        matches("اقتصاد|البورصة|الأسهم|النفط|التضخم|أسعار|\\b(business|economy|economic|finance|inflation|markets|stocks)\\b") -> NewsCategory.ECONOMY
+        matches("تكنولوجيا|تقني[ةا]|الذكاء الاصطناعي|الفضاء|\\b(technology|tech|science|artificial intelligence|space)\\b") -> NewsCategory.TECHNOLOGY
+        matches("الصحة|صحي[ةا]|مستشفى|لقاح|\\b(health|medicine|medical|vaccine)\\b") -> NewsCategory.HEALTH
+        matches("ثقاف[ةي]|سينما|فنون|مهرجان|\\b(culture|arts|entertainment|cinema|film)\\b") -> NewsCategory.CULTURE
+        matches("سياس[ةي]|انتخابات|دبلوماس|\\b(world|politics|election|diplomacy)\\b") -> NewsCategory.WORLD
+        else -> NewsCategory.GENERAL
+    }
+}
+
+/** Interleave sources so smaller feeds appear before the larger feed exhausts its headlines. */
+internal fun mergeNewsFeeds(groups: List<List<NewsHeadline>>): List<NewsHeadline> {
+    val links = mutableSetOf<String>()
+    val titles = mutableSetOf<String>()
+    return buildList {
+        repeat(groups.maxOfOrNull { it.size } ?: 0) { index ->
+            groups.forEach { group ->
+                group.getOrNull(index)?.let { item ->
+                    val normalized = item.title.trim().lowercase(java.util.Locale.ROOT)
+                    if (links.add(item.link.substringBefore('#')) && titles.add(normalized)) add(item)
+                }
+            }
+        }
+    }
+}
+
+internal fun newsIndex(current: Int, count: Int, advance: Int = 1): Int =
+    if (count <= 0) 0 else Math.floorMod(current + advance, count)
+
+
+fun NewsSource.label(ar: Boolean): String = when (this) {
+    NewsSource.BBC_ARABIC -> "BBC عربي"
+    NewsSource.BBC_ENGLISH -> "BBC World"
+    NewsSource.AL_JAZEERA_ARABIC -> if (ar) "الجزيرة" else "Al Jazeera Arabic"
+    NewsSource.FRANCE24_ARABIC -> if (ar) "فرانس 24" else "France 24 Arabic"
+    NewsSource.UN_ARABIC -> if (ar) "أخبار الأمم المتحدة" else "UN News Arabic"
+    NewsSource.DW_ARABIC -> if (ar) "دويتشه فيله" else "DW Arabic"
+    NewsSource.AL_JAZEERA_ENGLISH -> "Al Jazeera English"
+    NewsSource.DW_ENGLISH -> "DW English"
+    NewsSource.FRANCE24_SPORT_ARABIC -> if (ar) "فرانس 24 · الرياضة" else "France 24 Sports (AR)"
+    NewsSource.FRANCE24_ECONOMY_ARABIC -> if (ar) "فرانس 24 · الاقتصاد" else "France 24 Economy (AR)"
+    NewsSource.FRANCE24_CULTURE_ARABIC -> if (ar) "فرانس 24 · الثقافة" else "France 24 Culture (AR)"
+    NewsSource.BBC_SPORT_ENGLISH -> "BBC Sport"
+    NewsSource.BBC_BUSINESS_ENGLISH -> "BBC Business"
+    NewsSource.BBC_TECH_ENGLISH -> "BBC Technology"
+    NewsSource.BBC_HEALTH_ENGLISH -> "BBC Health"
+    NewsSource.BBC_CULTURE_ENGLISH -> "BBC Culture"
+    NewsSource.FRANCE24_SPORT_ENGLISH -> "France 24 Sport"
+    NewsSource.FRANCE24_BUSINESS_ENGLISH -> "France 24 Business & Tech"
+}
+
+internal fun NewsSource.rssAddress(): String = when (this) {
+    NewsSource.BBC_ARABIC -> "https://feeds.bbci.co.uk/arabic/rss.xml"
+    NewsSource.BBC_ENGLISH -> "https://feeds.bbci.co.uk/news/world/rss.xml"
+    NewsSource.AL_JAZEERA_ARABIC -> "https://www.aljazeera.net/aljazeerarss/ar.xml"
+    NewsSource.FRANCE24_ARABIC -> "https://www.france24.com/ar/rss"
+    NewsSource.UN_ARABIC -> "https://news.un.org/feed/subscribe/ar/news/all/rss.xml"
+    NewsSource.DW_ARABIC -> "https://rss.dw.com/rdf/rss-ar-all"
+    NewsSource.AL_JAZEERA_ENGLISH -> "https://www.aljazeera.com/xml/rss/all.xml"
+    NewsSource.DW_ENGLISH -> "https://rss.dw.com/rdf/rss-en-all"
+    NewsSource.FRANCE24_SPORT_ARABIC -> "https://www.france24.com/ar/%D8%B1%D9%8A%D8%A7%D8%B6%D8%A9/rss"
+    NewsSource.FRANCE24_ECONOMY_ARABIC -> "https://www.france24.com/ar/%D8%A7%D9%82%D8%AA%D8%B5%D8%A7%D8%AF/rss"
+    NewsSource.FRANCE24_CULTURE_ARABIC -> "https://www.france24.com/ar/%D8%AB%D9%82%D8%A7%D9%81%D8%A9/rss"
+    NewsSource.BBC_SPORT_ENGLISH -> "https://feeds.bbci.co.uk/sport/rss.xml"
+    NewsSource.BBC_BUSINESS_ENGLISH -> "https://feeds.bbci.co.uk/news/business/rss.xml"
+    NewsSource.BBC_TECH_ENGLISH -> "https://feeds.bbci.co.uk/news/technology/rss.xml"
+    NewsSource.BBC_HEALTH_ENGLISH -> "https://feeds.bbci.co.uk/news/health/rss.xml"
+    NewsSource.BBC_CULTURE_ENGLISH -> "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml"
+    NewsSource.FRANCE24_SPORT_ENGLISH -> "https://www.france24.com/en/sport/rss"
+    NewsSource.FRANCE24_BUSINESS_ENGLISH -> "https://www.france24.com/en/business-tech/rss"
+}
+
+internal fun rssHeadline(
+    title: String, link: String, source: NewsSource = NewsSource.BBC_ARABIC, metadata: String = ""
+): NewsHeadline? {
+    val heading = title.trim().take(250)
+    val address = link.trim()
+    val url = runCatching { URL(address) }.getOrNull() ?: return null
+    return if (heading.isNotBlank() && url.protocol == "https" && url.userInfo == null && url.host.isNotBlank()) {
+        NewsHeadline(heading, address, source, newsCategory(source, metadata, heading, address))
+    } else null
+}
+
+/** Convert provider UTC timestamps to the TV's local calendar before filtering today's or upcoming matches. */
+internal fun sportsFixtures(
+    rows: List<JSONObject>, teams: List<FavoriteTeam>, today: LocalDate, through: LocalDate,
+    zone: ZoneId = ZoneId.systemDefault()
+): List<Fixture> {
+    val ids = teams.map { it.id }.toSet()
+    val names = teams.map { teamKey(it.name) }.filter { it.isNotBlank() }.toSet()
+    return rows.mapNotNull { row ->
+        val homeId = row.clean("idHomeTeam")
+        val awayId = row.clean("idAwayTeam")
+        val home = row.clean("strHomeTeam")
+        val away = row.clean("strAwayTeam")
+        if (home.isBlank() || away.isBlank() ||
+            (homeId !in ids && awayId !in ids && teamKey(home) !in names && teamKey(away) !in names)
+        ) return@mapNotNull null
+        val timestamp = row.clean("strTimestamp")
+        val local = runCatching {
+            java.time.OffsetDateTime.parse(timestamp).atZoneSameInstant(zone)
+        }.getOrNull() ?: runCatching {
+            java.time.LocalDateTime.parse(timestamp).atZone(ZoneId.of("UTC")).withZoneSameInstant(zone)
+        }.getOrNull() ?: runCatching {
+            val date = LocalDate.parse(row.clean("dateEvent"))
+            val time = java.time.LocalTime.parse(row.clean("strTime"))
+            date.atTime(time).atZone(ZoneId.of("UTC")).withZoneSameInstant(zone)
+        }.getOrNull()
+        val date = local?.toLocalDate() ?: runCatching { LocalDate.parse(row.clean("dateEvent")) }.getOrNull()
+            ?: return@mapNotNull null
+        if (date < today || date > through) return@mapNotNull null
+        val time = local?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "—"
+        val h = row.clean("intHomeScore")
+        val a = row.clean("intAwayScore")
+        Fixture(
+            row.clean("idEvent").ifBlank { "sports:$date:$home:$away" }, home, away, time,
+            row.clean("strLeague"), if (h.isNotBlank() && a.isNotBlank()) "$h – $a" else "",
+            row.clean("strHomeTeamBadge").ifBlank { teams.firstOrNull { it.id == homeId }?.badge.orEmpty() },
+            row.clean("strAwayTeamBadge").ifBlank { teams.firstOrNull { it.id == awayId }?.badge.orEmpty() },
+            date
+        )
+    }.distinctBy { it.id }
+}
+
+private fun String.validSportsBadge(): String = takeIf { it.startsWith("https://") }.orEmpty()
+
+internal fun mergeSportsFixtures(fixtures: List<Fixture>): List<Fixture> =
+    fixtures.groupBy { "${it.date}|${teamKey(it.home)}|${teamKey(it.away)}" }.values.map { group ->
+        val first = group.first()
+        first.copy(
+            homeBadge = group.firstNotNullOfOrNull { it.homeBadge.validSportsBadge().takeIf { badge -> badge.isNotBlank() } }.orEmpty(),
+            awayBadge = group.firstNotNullOfOrNull { it.awayBadge.validSportsBadge().takeIf { badge -> badge.isNotBlank() } }.orEmpty()
+        )
+    }.sortedWith(compareBy<Fixture> { it.date ?: LocalDate.MAX }.thenBy { it.time })
+
+internal fun withFavoriteBadges(fixtures: List<Fixture>, teams: List<FavoriteTeam>): List<Fixture> {
+    fun fallback(name: String): String {
+        val key = teamKey(name)
+        if (key.isBlank()) return ""
+        return teams.filter { teamKey(it.name) == key }.map { it.badge.validSportsBadge() }
+            .filter { it.isNotBlank() }.distinct().singleOrNull().orEmpty()
+    }
+    return fixtures.map { fixture ->
+        fixture.copy(
+            homeBadge = fixture.homeBadge.validSportsBadge().ifBlank { fallback(fixture.home) },
+            awayBadge = fixture.awayBadge.validSportsBadge().ifBlank { fallback(fixture.away) }
+        )
+    }
+}
 data class WeatherSnapshot(val temperature: String, val descriptionCode: Int, val city: String)
 
 object DashboardFeeds {
@@ -388,45 +573,78 @@ object DashboardFeeds {
         for(row in remoteRows.orEmpty()+matches){if(result.none{sameFavoriteTeam(it,row)})result+=row}
         result.sortedBy{it.name}.take(150)
     }
-    suspend fun matches(teams: List<FavoriteTeam>, today: LocalDate,apiKey:String=""): List<Fixture> = coroutineScope {
-        if(teams.isEmpty())return@coroutineScope emptyList()
-        val groups=teams.groupBy{openLeagueFor(it.leagueId,it.league)}
-        val alternate=groups.filterKeys{it!=null}.map{(open,selected)->async{
-            val competition=requireNotNull(open)
-            attempt{
-                val dates=listOf(today.minusDays(1),today,today.plusDays(1)).distinctBy{competition.season(it)}
-                val rows=dates.flatMap{day->OpenFootball.matches(competition,day)}.distinct()
-                OpenFootball.todaysFixtures(competition,rows,selected,today)
-            }
-        }}
-        val remote=async(Dispatchers.IO){attempt{
-            val rows=mutableListOf<JSONObject>()
-            val leagueIds=teams.map{it.leagueId}.filter{it.matches(Regex("[0-9]+"))}.distinct().take(12)
-            val queries=(leagueIds.map{"&l=$it"}+listOf("&s=Soccer")).distinct()
-            val limit=Semaphore(3)
-            val responses=queries.map{q->async(Dispatchers.IO){limit.withPermit{
-                attempt{PublicHttp.json("${sports(apiKey)}/eventsday.php?d=$today$q")}
-            }}}.awaitAll().filterNotNull()
-            require(responses.isNotEmpty()){"Sports fixtures unavailable"}
-            responses.forEach{rows+=it.optJSONArray("events").objects()}
-            val ids=teams.map{it.id}.toSet()
-            val names=teams.map{teamKey(it.name)}.toSet()
-            rows.filter{it.clean("idHomeTeam") in ids || it.clean("idAwayTeam") in ids || teamKey(it.clean("strHomeTeam")) in names || teamKey(it.clean("strAwayTeam")) in names}
-                .distinctBy{it.clean("idEvent")}.map{row->
-                    val raw=row.clean("strTimestamp")
-                    val time=runCatching{java.time.LocalDateTime.parse(raw.removeSuffix("Z")).atZone(ZoneId.of("UTC")).withZoneSameInstant(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))}
-                        .getOrElse{row.clean("strTime").take(5).let{if(it.isNotBlank())"$it UTC" else "—"}}
-                    val h=row.clean("intHomeScore");val a=row.clean("intAwayScore")
-                    Fixture(row.clean("idEvent"),row.clean("strHomeTeam"),row.clean("strAwayTeam"),time,row.clean("strLeague"),
-                        if(h.isNotBlank()&&a.isNotBlank())"$h – $a" else "",row.clean("strHomeTeamBadge").ifBlank{teams.firstOrNull{it.id==row.clean("idHomeTeam")}?.badge.orEmpty()},
-                        row.clean("strAwayTeamBadge").ifBlank{teams.firstOrNull{it.id==row.clean("idAwayTeam")}?.badge.orEmpty()})
+    private val favoriteBadgeCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
+    private val favoriteBadgeGate = Semaphore(4)
+
+    private suspend fun resolveFavoriteBadge(selected: FavoriteTeam, apiKey: String): String =
+        withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            favoriteBadgeCache[selected.id]?.let { (checked, badge) ->
+                if (now - checked < (if (badge.isBlank()) 30 * 60_000L else 6 * 60 * 60_000L)) {
+                    return@withContext badge
                 }
-        }}
-        val open=alternate.awaitAll()
-        val sportsRows=remote.await()
-        if(sportsRows==null&&open.all{it==null})error("Fixtures unavailable")
-        // Prefer original source rows for badges and updated scores; supplement missing fixtures independently.
-        (sportsRows.orEmpty()+open.filterNotNull().flatten()).distinctBy{teamKey(it.home)+"|"+teamKey(it.away)}.sortedBy{it.time}
+            }
+            val badge = favoriteBadgeGate.withPermit {
+                val numeric = selected.id.matches(Regex("[0-9]+"))
+                val endpoint = if (numeric) "lookupteam.php?id=${selected.id}"
+                    else "searchteams.php?t=${PublicHttp.enc(selected.name)}"
+                attempt {
+                    PublicHttp.json("${sports(apiKey)}/$endpoint").optJSONArray("teams").objects()
+                        .filter { it.clean("strSport").equals("Soccer", true) }
+                        .map { team(it) }
+                        .filter { sameFavoriteTeam(selected, it) }
+                        .map { it.badge.validSportsBadge() }.filter { it.isNotBlank() }
+                        .distinct().singleOrNull().orEmpty()
+                }.orEmpty()
+            }
+            favoriteBadgeCache[selected.id] = now to badge
+            badge
+        }
+
+    suspend fun matches(teams: List<FavoriteTeam>, today: LocalDate, apiKey: String = ""): List<Fixture> = coroutineScope {
+        if (teams.isEmpty()) return@coroutineScope emptyList()
+        val through = today.plusDays(7)
+        val groups = teams.groupBy { openLeagueFor(it.leagueId, it.league) }
+        val alternate = groups.filterKeys { it != null }.map { (open, selected) -> async {
+            val competition = requireNotNull(open)
+            attempt {
+                val dates = listOf(today.minusDays(1), today, through, through.plusDays(1))
+                    .distinctBy { competition.season(it) }
+                val rows = dates.flatMap { day -> OpenFootball.matches(competition, day) }.distinct()
+                OpenFootball.upcomingFixtures(competition, rows, selected, today, through)
+            }
+        } }
+        val remote = async(Dispatchers.IO) {
+            val leagueIds = teams.map { it.leagueId }.filter { it.matches(Regex("[0-9]+")) }.distinct().take(12)
+            val numericIds = teams.map { it.id }.filter { it.matches(Regex("[0-9]+")) }.distinct()
+            // Keep day searches for scores, but use team-specific requests for future fixtures.
+            // Query adjacent UTC days too: a late-night match can occur on a different local date.
+            val requests = numericIds.map { "eventsnext.php?id=$it" } +
+                leagueIds.take(6).map { "eventsday.php?d=$today&l=$it" } +
+                listOf(today.minusDays(1), today, today.plusDays(1)).map { "eventsday.php?d=$it&s=Soccer" }
+            val limit = Semaphore(4)
+            val responses = requests.distinct().map { request -> async(Dispatchers.IO) {
+                limit.withPermit { attempt { PublicHttp.json("${sports(apiKey)}/$request") } }
+            } }.awaitAll().filterNotNull()
+            if (responses.isEmpty()) null
+            else sportsFixtures(responses.flatMap { it.optJSONArray("events").objects() }, teams, today, through)
+        }
+        val open = alternate.awaitAll()
+        val sportsRows = remote.await()
+        if (sportsRows == null && open.all { it == null }) error("Fixtures unavailable")
+        val fixtures = withFavoriteBadges(
+            mergeSportsFixtures(sportsRows.orEmpty() + open.filterNotNull().flatten()), teams
+        )
+        val missing = fixtures.flatMap { fixture ->
+            listOfNotNull(fixture.home.takeIf { fixture.homeBadge.isBlank() },
+                fixture.away.takeIf { fixture.awayBadge.isBlank() })
+        }.map(::teamKey).filter { it.isNotBlank() }.toSet()
+        val enriched = teams.map { selected -> async {
+            if (selected.badge.validSportsBadge().isBlank() && teamKey(selected.name) in missing) {
+                selected.copy(badge = resolveFavoriteBadge(selected, apiKey))
+            } else selected
+        } }.awaitAll()
+        withFavoriteBadges(fixtures, enriched)
     }
     suspend fun prayer(city: String, country: String, method: Int, school: Int, today: LocalDate): PrayerSchedule = withContext(Dispatchers.IO) {
         fun fetch(day:LocalDate):Pair<List<PrayerTime>,ZoneId> {
@@ -444,31 +662,68 @@ object DashboardFeeds {
         PrayerSchedule(current.first,schedule)
     }
     suspend fun news(source: NewsSource): List<NewsHeadline> = withContext(Dispatchers.IO) {
-        val address = when (source) {
-            NewsSource.BBC_ARABIC -> "https://feeds.bbci.co.uk/arabic/rss.xml"
-            NewsSource.BBC_ENGLISH -> "https://feeds.bbci.co.uk/news/world/rss.xml"
-        }
-        val raw = PublicHttp.bytes(address)
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
-        parser.setInput(raw.inputStream(), "UTF-8")
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+        parser.setInput(PublicHttp.bytes(source.rssAddress()).inputStream(), null)
         val result = mutableListOf<NewsHeadline>()
-        var inItem = false; var title = ""; var link = ""
+        var itemDepth = -1
+        var title = ""
+        var link = ""
+        var category = ""
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT && result.size < 12) {
-            if (event == XmlPullParser.START_TAG) when (parser.name) {
-                "item" -> { inItem = true; title = ""; link = "" }
-                "title" -> if (inItem) title = parser.nextText().take(250)
-                "link" -> if (inItem) link = parser.nextText()
+            if (event == XmlPullParser.START_TAG) {
+                if (parser.name == "item" && itemDepth == -1) {
+                    itemDepth = parser.depth
+                    title = ""
+                    link = ""
+                    category = ""
+                } else if (itemDepth >= 0 && parser.depth == itemDepth + 1) {
+                    when (parser.name) {
+                        "title" -> title = parser.nextText()
+                        "link" -> link = parser.nextText()
+                        "category" -> category += " " + parser.nextText().take(200)
+                    }
+                }
             }
-            if (event == XmlPullParser.END_TAG && parser.name == "item") {
-                if (title.isNotBlank() && link.startsWith("https://")) result += NewsHeadline(title, link)
-                inItem = false
+            if (event == XmlPullParser.END_TAG && parser.name == "item" && parser.depth == itemDepth) {
+                rssHeadline(title, link, source, category)?.let { headline ->
+                    if (result.none { it.link == headline.link }) result += headline
+                }
+                itemDepth = -1
             }
             event = parser.next()
         }
+        require(result.isNotEmpty()) { "No headlines returned" }
         result
     }
+    private val newsCache = mutableMapOf<NewsSource, Pair<Long, List<NewsHeadline>>>()
+    private val newsGate = Semaphore(4)
+
+    /** Independent providers: a failed feed never hides the other selected feeds. */
+    suspend fun news(sources: Set<NewsSource>): List<NewsHeadline> = coroutineScope {
+        val now = System.currentTimeMillis()
+        val groups = sources.sortedBy { it.ordinal }.map { source ->
+            async {
+                val cached = synchronized(newsCache) { newsCache[source] }
+                if (cached != null && now - cached.first < 20 * 60_000L) cached.second
+                else newsGate.withPermit {
+                    try {
+                        news(source).also { items ->
+                            synchronized(newsCache) { newsCache[source] = System.currentTimeMillis() to items }
+                        }
+                    } catch (c: CancellationException) { throw c }
+                    catch (e: Exception) {
+                        android.util.Log.w("MiraNews", "RSS unavailable: ${source.name}", e)
+                        cached?.takeIf { now - it.first < 24 * 60 * 60_000L }?.second.orEmpty()
+                    }
+                }
+            }
+        }.awaitAll()
+        mergeNewsFeeds(groups).also { require(it.isNotEmpty()) { "No selected news feeds available" } }
+    }
+
     suspend fun weather(city: String, country: String, fahrenheit:Boolean=false): WeatherSnapshot = withContext(Dispatchers.IO) {
         val geo = PublicHttp.json("https://geocoding-api.open-meteo.com/v1/search?name=${PublicHttp.enc(city)}&count=15&language=en&format=json")
             .optJSONArray("results").objects()

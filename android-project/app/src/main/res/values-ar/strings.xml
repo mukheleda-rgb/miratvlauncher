@@ -61,4 +61,5 @@
     <string name="cache_disclaimer">يمنع Android 14 مسح الذاكرة المؤقتة للتطبيقات الأخرى تلقائياً. افتح معلومات التطبيق للمسح الآمن.</string>
     <string name="service_connected">الخدمة مفعلة</string>
     <string name="service_disconnected">الخدمة غير مفعلة</string>
+    <string name="media_access_label">التحكم بالوسائط في ميرا TV</string>
 </resources>

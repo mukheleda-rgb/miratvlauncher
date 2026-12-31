@@ -116,15 +116,21 @@ internal object OpenFootball {
             cache[key]?.matches ?: throw e
         }
     }
-    fun todaysFixtures(league:OpenLeague, matches:List<OpenMatch>, teams:List<FavoriteTeam>,today:LocalDate,zone:ZoneId=ZoneId.systemDefault()):List<Fixture>{
+    fun todaysFixtures(league: OpenLeague, matches: List<OpenMatch>, teams: List<FavoriteTeam>,
+                       today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<Fixture> =
+        upcomingFixtures(league, matches, teams, today, today, zone)
+
+    fun upcomingFixtures(league: OpenLeague, matches: List<OpenMatch>, teams: List<FavoriteTeam>,
+                         today: LocalDate, through: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<Fixture> {
         val selected=teams.map{teamKey(it.name)}.toSet()
         return matches.mapNotNull { m->
             val home=teamKey(m.home);val away=teamKey(m.away)
             if(home !in selected && away !in selected)return@mapNotNull null
             val local=runCatching { m.date.atTime(LocalTime.parse(m.time)).atZone(ZoneId.of(league.zone)).withZoneSameInstant(zone) }.getOrNull()
-            if((local?.toLocalDate()?:m.date)!=today)return@mapNotNull null
+            val date = local?.toLocalDate() ?: m.date
+            if (date < today || date > through) return@mapNotNull null
             Fixture("of:${league.code}:${m.date}:$home:$away",m.home,m.away,local?.format(DateTimeFormatter.ofPattern("HH:mm"))?:"—",
-                league.name,m.score,teams.firstOrNull{teamKey(it.name)==home}?.badge.orEmpty(),teams.firstOrNull{teamKey(it.name)==away}?.badge.orEmpty())
+                league.name,m.score,teams.firstOrNull{teamKey(it.name)==home}?.badge.orEmpty(),teams.firstOrNull{teamKey(it.name)==away}?.badge.orEmpty(), date)
         }
     }
 }

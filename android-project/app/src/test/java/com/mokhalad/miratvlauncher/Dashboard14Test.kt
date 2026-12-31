@@ -8,11 +8,11 @@ import java.time.ZonedDateTime
 class Dashboard14Test {
     @Test fun legacySourcesMigrateWithoutLosingSettings(){
         val s=MiraSettings(onlineWallpaperSource=WallpaperSource.COMMONS,visibleWidgets=setOf(HomeWidget.WEATHER,HomeWidget.NEWS),showWeatherCard=false,gridColumns=6).sanitized()
-        assertEquals(WallpaperSource.COMMONS,s.onlineWallpaperSource)
+        assertEquals(WallpaperSource.BING,s.onlineWallpaperSource)
         assertTrue(s.showWeatherCard)
         assertFalse(HomeWidget.WEATHER in s.visibleWidgets)
         assertEquals(6,s.gridColumns)
-        assertEquals(11,WallpaperSource.available.size)
+        assertEquals(listOf(WallpaperSource.BING, WallpaperSource.PICSUM), WallpaperSource.available)
     }
     @Test fun prayerCountdownCrossesMidnightAndIgnoresSunrise(){
         val start=ZonedDateTime.parse("2026-12-20T18:00:00+03:00")

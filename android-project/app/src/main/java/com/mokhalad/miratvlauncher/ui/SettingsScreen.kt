@@ -5,10 +5,10 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,14 +31,19 @@ import android.view.KeyEvent
 import kotlin.math.roundToInt
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mokhalad.miratvlauncher.overlay.MiraAccessibilityService
 import androidx.tv.material3.Text
 import com.mokhalad.miratvlauncher.MainViewModel
+import com.mokhalad.miratvlauncher.data.displayName
+import com.mokhalad.miratvlauncher.data.supportsAutomatic
 import com.mokhalad.miratvlauncher.settings.*
 import com.mokhalad.miratvlauncher.system.DeviceCapabilities
 import com.mokhalad.miratvlauncher.theme.*
@@ -57,6 +62,7 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val actualService by MiraAccessibilityService.serviceRunning.collectAsStateWithLifecycle()
+    val saverLoading by viewModel.screensaverWallpaperLoading.collectAsStateWithLifecycle()
     val overlayError by MiraAccessibilityService.overlayError.collectAsStateWithLifecycle()
     fun l(ar: String, en: String) = if (isArabic) ar else en
     fun update(transform: (MiraSettings) -> MiraSettings) = viewModel.updateSettings(transform)
@@ -89,17 +95,13 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
         val allowed = uris.take(20).filter { persistRead(context, it) }.map(Uri::toString)
         if (allowed.isNotEmpty()) update { it.copy(rotatingWallpapers = allowed, wallpaperMode = WallpaperMode.ROTATING, wallpaperRotationIndex=0) }
     }
-    val googlePhotoSingle = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            viewModel.importProviderImage(uri, WallpaperSource.GOOGLE_PHOTOS)
-            message = l("جاري استيراد الصورة من صور غوغل…", "Importing photo from Google Photos…")
+    val screensaverPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val allowed = uris.take(20).filter { persistRead(context, it) }.map(Uri::toString)
+        if (allowed.isNotEmpty()) update { current ->
+            current.copy(screensaverPhotoUris = (current.screensaverPhotoUris + allowed).distinct().take(20),
+                screensaverWallpaperSource = null)
         }
-    }
-    val googlePhotoMulti = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris ->
-        if (uris.isNotEmpty()) {
-            viewModel.importProviderImages(uris, WallpaperSource.GOOGLE_PHOTOS)
-            message = l("جاري استيراد ${uris.size} صور من صور غوغل…", "Importing ${uris.size} photos from Google Photos…")
-        }
+        else if (uris.isNotEmpty()) message = l("تعذر حفظ إذن الصور", "Could not retain photo permissions")
     }
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -183,7 +185,7 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                 }
             }
         }
-        Column(Modifier.weight(.68f).fillMaxHeight().background(palette.surfaceElevated.copy(alpha=.97f),RoundedCornerShape(16.dp)).padding(14.dp)){
+        Column(Modifier.weight(.68f).fillMaxHeight().background(palette.surfaceElevated.copy(alpha = if (palette.isDark) .97f else .82f),RoundedCornerShape(16.dp)).padding(14.dp)){
             if(message.isNotBlank())Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 Text(message,color=palette.primary,fontSize=12.sp,modifier=Modifier.weight(1f))
                 TvIconAction(Icons.Default.Close,l("إغلاق الرسالة","Dismiss message"),palette,{message=""})
@@ -194,11 +196,66 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                         0 -> {
         item {
             Heading(l("البطاقات والشاشة الرئيسية", "Cards & home"), palette)
+            Text(l("تصميم الشاشة الرئيسية", "Home screen design"), color = palette.textPrimary)
+            HomeDesignPicker(settings.homeDesign, palette, isArabic) { design ->
+                update { it.copy(homeDesign = design) }
+            }
+            Text(l("التصاميم الجديدة لا تغيّر تخطيطك الحالي المحفوظ.",
+                "New designs do not overwrite your saved classic layout."),
+                color = palette.textSecondary, fontSize = 12.sp)
+            NumberControl(l("حجم الساعة في الرئيسية", "Home clock size"),
+                settings.resolvedHomeClockSize().toInt(), 16..120, 2) { n ->
+                update { it.copy(homeClockSizeSp = n.toFloat()) }
+            }
+            Column(Modifier.fillMaxWidth().background(palette.surface.copy(alpha = .50f),
+                RoundedCornerShape(12.dp)).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(l("معاينة حجم الساعة", "Clock size preview"),
+                    color = palette.textSecondary, fontSize = 11.sp)
+                Text("12:34", Modifier.testTag("home-clock-preview"), color = palette.textPrimary,
+                    fontSize = settings.resolvedHomeClockSize().sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1)
+            }
+            if (settings.homeClockSizeSp != null) Button(onClick = { update { it.copy(homeClockSizeSp = null) } }) {
+                Text(l("الحجم الافتراضي للساعة", "Default clock size"))
+            }
+            NumberControl(l("عرض الودجت الأفقي", "Horizontal widget width"),
+                settings.compactWidgetWidthDp, 140..420, 10) { n ->
+                update { it.copy(compactWidgetWidthDp = n) }
+            }
+            NumberControl(l("ارتفاع الودجت الأفقي", "Horizontal widget height"),
+                settings.compactWidgetHeightDp, 110..340, 10) { n ->
+                update { it.copy(compactWidgetHeightDp = n) }
+            }
+            Text(l("محاذاة الصفوف عندما تكون العناصر أقل من عرض الشاشة", "Row alignment when items fit"), color = palette.primary)
+            fun alignmentLabel(value: HomeRowAlignment): String = when (value) {
+                HomeRowAlignment.AUTO -> l("تلقائي", "Auto")
+                HomeRowAlignment.CENTER -> l("وسط", "Center")
+                HomeRowAlignment.RIGHT -> l("يمين", "Right")
+                HomeRowAlignment.LEFT -> l("يسار", "Left")
+            }
+            Text(l("محاذاة الودجت الأفقية", "Widget row alignment"), color = palette.textPrimary)
+            Choices(HomeRowAlignment.entries, settings.widgetRowAlignment, ::alignmentLabel) { value ->
+                update { it.copy(widgetRowAlignment = value) }
+            }
+            Text(l("محاذاة التطبيقات", "App alignment"), color = palette.textPrimary)
+            Choices(HomeRowAlignment.entries, settings.appRowAlignment, ::alignmentLabel) { value ->
+                update { it.copy(appRowAlignment = value) }
+            }
+            Text(l("محاذاة التطبيقات المفضلة", "Favorites alignment"), color = palette.textPrimary)
+            Choices(HomeRowAlignment.entries, settings.favoriteRowAlignment, ::alignmentLabel) { value ->
+                update { it.copy(favoriteRowAlignment = value) }
+            }
             Text(l("ترتيب التطبيقات","App arrangement"),color=palette.textPrimary)
-            Choices(AppLayoutStyle.available,settings.layoutStyle,{ layoutLabel(it,isArabic) }) { style -> update { it.copy(layoutStyle=style) } }
+            Choices(AppLayoutStyle.available,settings.activeHomeLayout(),{ layoutLabel(it,isArabic) }) { style -> update { it.withActiveHomeLayout(style) } }
+            Text(l("فرز التطبيقات حسب", "Sort apps by"), color = palette.textPrimary)
+            Choices(AppSortOrder.entries, settings.sortOrder, { it.label(isArabic) }) { order ->
+                update { it.copy(sortOrder = order) }
+            }
+            Text(l("الحجم بحسب ملفات التطبيق المثبتة دون بياناته والكاش.",
+                "Size uses installed APK files, excluding data and cache."), color = palette.textSecondary, fontSize = 11.sp)
             Text(l("شكل التطبيق","Tile appearance"),color=palette.textPrimary)
             Choices(AppTileStyle.entries,settings.appTileStyle,{ tileLabel(it,isArabic) }) { style -> update { it.copy(appTileStyle=style) } }
-            if(settings.layoutStyle==AppLayoutStyle.GRID) NumberControl(l("عدد الأعمدة", "Columns"), settings.gridColumns, 2..7) { n -> update { it.copy(gridColumns = n) } }
+            if(settings.activeHomeLayout()==AppLayoutStyle.GRID) NumberControl(l("عدد الأعمدة", "Columns"), settings.gridColumns, 2..7) { n -> update { it.copy(gridColumns = n) } }
             if(settings.appTileStyle==AppTileStyle.ICON) NumberControl(l("حجم الأيقونة","Icon size"),settings.appIconSizeDp.toInt(),40..140,5){n->update{it.copy(appIconSizeDp=n.toFloat())}}
             else {
                 NumberControl(l("عرض البطاقة","Card width"),settings.cardWidthDp.toInt(),100..300,10){n->update{it.copy(cardWidthDp=n.toFloat())}}
@@ -236,9 +293,23 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
         item {
             Heading(l("ترتيب أقسام الرئيسية", "Home section order"), palette)
             Toggle(l("عرض صف المفضلة الثابت","Show pinned favorites"),"favorites" !in settings.hiddenHomeSections){update{it.copy(hiddenHomeSections=if("favorites" in it.hiddenHomeSections)it.hiddenHomeSections-"favorites" else it.hiddenHomeSections+"favorites")}}
-            OrderedControls((settings.homeSectionOrder + listOf("recent", "apps", "folders")).distinct().filterNot { it == "inputs" || it=="favorites" }, settings.hiddenHomeSections,
-                onOrder = { order -> update { it.copy(homeSectionOrder = listOf("favorites")+order) } },
-                onHidden = { hidden -> update { it.copy(hiddenHomeSections = hidden) } })
+            Toggle(l("عرض التطبيقات المستخدمة مؤخراً", "Show recently used apps"), settings.showsRecentHomeApps()) {
+                update { it.withRecentHomeAppsVisible(!it.showsRecentHomeApps()) }
+            }
+            OrderedControls(
+                (settings.homeSectionOrder + listOf("recent", "apps", "folders")).distinct()
+                    .filterNot { it == "inputs" || it == "favorites" },
+                settings.hiddenHomeSections,
+                onOrder = { order -> update { it.copy(homeSectionOrder = listOf("favorites") + order) } },
+                onHidden = { hidden -> update { it.copy(hiddenHomeSections = hidden) } },
+                label = { id -> when (id) {
+                    "recent" -> l("المستخدمة مؤخراً", "Recently used")
+                    "apps" -> l("كل التطبيقات", "All apps")
+                    "folders" -> l("المجلدات", "Folders")
+                    else -> id
+                } },
+                visibilityManagedSeparately = setOf("recent")
+            )
         }
         item {
             Heading(l("المجلدات", "App folders"), palette)
@@ -268,26 +339,6 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                 else update { it.copy(wallpaperMode = mode) }
             }
             Button(onClick=onWallpaper){Text(l("مصادر الخلفيات المتجددة والمحفوظه","Online & saved wallpapers"))}
-            Text(l("صور غوغل", "Google Photos"), color = palette.textPrimary, fontSize = 13.sp)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    Button(onClick = {
-                        val ok = runCatching { googlePhotoSingle.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }.isSuccess
-                        if (!ok) invokePicker { imagePicker.launch(arrayOf("image/*")) }
-                    }) { Text(l("اختيار من صور غوغل", "Pick from Google Photos")) }
-                }
-                item {
-                    Button(onClick = {
-                        val ok = runCatching { googlePhotoMulti.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }.isSuccess
-                        if (!ok) invokePicker { multiPicker.launch(arrayOf("image/*")) }
-                    }) { Text(l("عدة صور (غوغل)", "Multiple (Google Photos)")) }
-                }
-                item {
-                    Button(onClick = {
-                        if (!openGooglePhotos(context)) message = l("تعذر فتح صور غوغل", "Could not open Google Photos")
-                    }) { Text(l("فتح صور غوغل", "Open Google Photos")) }
-                }
-            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { Button(onClick = { invokePicker { imagePicker.launch(arrayOf("image/*")) } }) { Text(l("اختيار صورة", "Choose image")) } }
                 item { Button(onClick = { invokePicker { multiPicker.launch(arrayOf("image/*")) } }) { Text(l("عدة صور", "Multiple images")) } }
@@ -324,6 +375,86 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                     ScreensaverMode.BOTH -> l("صور + تأثيرات", "Photos + effects")
                 }
             }) { mode -> update { it.copy(screensaverMode = mode) } }
+            Heading(l("صور شاشة التوقف المستقلة", "Separate screensaver photos"), palette)
+            Text(l("اختيار هذه الصور لا يغيّر خلفية الرئيسية.", "These selections do not change the home wallpaper."),
+                color = palette.textSecondary, fontSize = 12.sp)
+            Text(l("مصدر صور شاشة التوقف", "Screensaver photo source"), color = palette.primary)
+            val saverSource = settings.screensaverWallpaperSource
+            Button(onClick = { viewModel.selectScreensaverSource(null) }, enabled = !saverLoading,
+                modifier = Modifier.fillMaxWidth()) {
+                Text((if (saverSource == null) "✓ " else "○ ") + l("الصور المحلية والمحفوظة", "Local & saved photos"))
+            }
+            WallpaperSource.direct.forEach { source ->
+                Button(onClick = { viewModel.selectScreensaverSource(source) }, enabled = !saverLoading,
+                    modifier = Modifier.fillMaxWidth()) {
+                    Text((if (saverSource == source) "✓ " else "○ ") + source.displayName())
+                }
+            }
+            if (saverSource?.supportsAutomatic() == true) {
+                Button(onClick = { viewModel.nextScreensaverWallpaper() }, enabled = !saverLoading) {
+                    Text(if (saverLoading) l("جاري جلب صورة…", "Fetching image…")
+                        else l("جلب صورة جديدة لشاشة التوقف", "Fetch new screensaver photo"))
+                }
+                Text(l("تحديث مستقل من الإنترنت أثناء عرض شاشة التوقف؛ صفر = يدوي",
+                    "Independent online refresh while screensaver is visible; zero = manual"),
+                    color = palette.textSecondary, fontSize = 12.sp)
+                Choices(listOf(0, 1, 5, 15, 30, 60, 120), settings.screensaverOnlineIntervalMinutes,
+                    { n -> if (n == 0) l("يدوي", "Manual") else l("$n دقيقة", "$n min") }) { n ->
+                    update { it.copy(screensaverOnlineIntervalMinutes = n) }
+                }
+                NumberControl(l("مدة تحديث صور شاشة التوقف بالدقائق", "Screensaver refresh minutes"),
+                    settings.screensaverOnlineIntervalMinutes, 0..1440) { n ->
+                    update { it.copy(screensaverOnlineIntervalMinutes = n) }
+                }
+                settings.screensaverProviderAssets().firstOrNull()?.let { asset ->
+                    Text(asset.title, color = palette.textPrimary)
+                    Text("${asset.creator} · ${asset.license}", color = palette.textSecondary, fontSize = 11.sp)
+                }
+                Text(l("تبقى الصور المجلوبة محفوظة للتبديل دون اتصال.",
+                    "Fetched images stay cached for offline slideshow."), color = palette.textSecondary, fontSize = 11.sp)
+            }
+            Button(onClick = { invokePicker { screensaverPicker.launch(arrayOf("image/*")) } }) {
+                Text(l("إضافة صور من الملفات", "Add photos from files"))
+            }
+            settings.screensaverPhotoUris.forEachIndexed { index, uri ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(l("صورة محلية ${index + 1}", "Local photo ${index + 1}"),
+                        color = palette.textPrimary, modifier = Modifier.weight(1f))
+                    TvIconAction(Icons.Default.DeleteOutline, l("إزالة الصورة", "Remove photo"), palette, {
+                        update { it.copy(screensaverPhotoUris = it.screensaverPhotoUris.filterNot { item -> item == uri }) }
+                    })
+                }
+            }
+            settings.screensaverGoogleWallpapers.forEach { asset ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(asset.title, color = palette.textPrimary, modifier = Modifier.weight(1f))
+                    TvIconAction(Icons.Default.DeleteOutline, l("إزالة الصورة", "Remove photo"), palette, {
+                        update { it.copy(screensaverGoogleWallpapers =
+                            it.screensaverGoogleWallpapers.filterNot { item -> item.fileName == asset.fileName }) }
+                    })
+                }
+            }
+            val selectable = (listOfNotNull(settings.onlineWallpaper) + settings.savedOnlineWallpapers +
+                settings.screensaverSavedWallpapers).distinctBy { it.fileName }
+            if (selectable.isNotEmpty()) {
+                Text(l("اختيار من الصور المحفوظة", "Choose from saved images"), color = palette.primary)
+                selectable.forEach { asset ->
+                    val chosen = settings.screensaverSavedWallpapers.any { it.fileName == asset.fileName }
+                    Button(onClick = {
+                        update { current ->
+                            val old = current.screensaverSavedWallpapers
+                            current.copy(screensaverSavedWallpapers = if (old.any { it.fileName == asset.fileName })
+                                old.filterNot { it.fileName == asset.fileName } else (old + asset).take(20),
+                                screensaverWallpaperSource = null)
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text((if (chosen) "✓ " else "○ ") + asset.title.take(45))
+                    }
+                }
+            }
+            Button(onClick = { update { it.copy(screensaverPhotoUris = emptyList(), screensaverSavedWallpapers = emptyList(), screensaverGoogleWallpapers = emptyList()) } }) {
+                Text(l("مسح اختيار صور شاشة التوقف فقط", "Clear screensaver photo selection only"))
+            }
             Text(l("نوع التأثير المتحرك", "Animated effect"), color = palette.textPrimary, fontSize = 13.sp)
             Choices(ScreensaverEffect.entries, settings.screensaverEffect, { fx ->
                 when (fx) {
@@ -338,6 +469,7 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
                 update { it.copy(screensaverPhotoIntervalSec = sec) }
             }
             Heading(l("المعلومات المعروضة على شاشة التوقف", "Displayed widgets"), palette)
+            ScreensaverAppearanceControls(settings, isArabic) { transform -> update(transform) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Toggle(l("ساعة كبيرة", "Big clock"), settings.screensaverShowClock) { update { it.copy(screensaverShowClock = !it.screensaverShowClock) } }
                 Toggle(l("الطقس", "Weather"), settings.screensaverShowWeather) { update { it.copy(screensaverShowWeather = !it.screensaverShowWeather) } }
@@ -356,8 +488,8 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
             }) { Text(l("إعدادات شاشة التوقف بالنظام (Dream)", "System screensaver settings")) }
             Text(
                 l(
-                    "تستخدم الصور المحفوظة من الإنترنت أو صور غوغل أو الصور المتغيرة، وتنتقل تلقائياً إلى التأثيرات إن لم تتوفر صور. اضغط أي زر على الريموت للعودة.",
-                    "Uses your saved online, Google Photos, or rotating wallpapers and falls back to animations if none are saved. Press any remote key to wake."
+                    "تستخدم شاشة التوقف المصدر المختار هنا فقط، وتنتقل إلى التأثيرات إن لم تتوفر صور. اضغط أي زر على الريموت للعودة.",
+                    "Uses only the selected screensaver source; falls back to animations if no photos are available. Press any remote key to wake."
                 ),
                 color = palette.textSecondary,
                 fontSize = 11.sp
@@ -373,6 +505,9 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
         }
         item {
             Heading(l("العنوان والخطوط", "Brand & fonts"), palette)
+            Toggle(l("عرض اسم MIRA TV في الرئيسية", "Show MIRA TV name on Home"), settings.showMiraTitle) {
+                update { it.copy(showMiraTitle = !it.showMiraTitle) }
+            }
             Toggle(l("توقيع by MOKHALAD", "Brand signature"), settings.showBrandSignature) { update { s -> s.copy(showBrandSignature = !s.showBrandSignature) } }
             Choices(TitleEffect.entries, settings.titleEffect, { it.name }) { effect -> update { it.copy(titleEffect = effect) } }
             NumberControl(l("حجم العنوان", "Title size"), settings.titleFontSizeSp.toInt(), 24..52, 2) { n -> update { it.copy(titleFontSizeSp = n.toFloat()) } }
@@ -409,6 +544,14 @@ fun SettingsScreen(settings: MiraSettings, capabilities: DeviceCapabilities, pal
             NumberControl(l("عرض الودجت %","Widget width %"),settings.widgetWidthPercent,25..45){ width -> update { it.copy(widgetWidthPercent=width) } }
             NumberControl(l("شفافية الودجت %","Widget opacity %"),(settings.widgetOpacity*100).toInt(),25..100,5){ v->update{it.copy(widgetOpacity=v/100f)} }
             Choices(WidgetSide.entries,settings.widgetSide,{ side -> if(side == WidgetSide.START)l("بداية الشاشة","Start") else l("نهاية الشاشة","End") }) { side->update{it.copy(widgetSide=side)} }
+            Toggle(l("معلومات التطبيق داخل البطاقة البارزة – تصميم هـ", "Featured app details inside card – Hero"),
+                settings.heroInfoPlacement != HeroInfoPlacement.NONE) {
+                update { it.copy(heroInfoPlacement = if (it.heroInfoPlacement == HeroInfoPlacement.NONE)
+                    HeroInfoPlacement.BESIDE else HeroInfoPlacement.NONE) }
+            }
+            Toggle(l("ترشيحات الأفلام والمسلسلات – تصميم هـ", "Movie and series picks – Hero"),
+                settings.heroRecommendationsEnabled) { update { it.copy(heroRecommendationsEnabled = !it.heroRecommendationsEnabled) } }
+            HeroRecommendationsSettings(viewModel, palette, isArabic)
             HomeWidget.entries.filterNot { it == HomeWidget.WEATHER }.forEach { id ->
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     Text(widgetLabel(id,isArabic),color=palette.textPrimary,modifier=Modifier.weight(1f))
@@ -555,12 +698,27 @@ private fun Toggle(name: String, enabled: Boolean, onClick: () -> Unit) {
 internal fun NumberControl(name: String, value: Int, range: IntRange, step: Int = 1, onChange: (Int) -> Unit) {
     var position by remember(value,range) { mutableIntStateOf(value.coerceIn(range)) }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    var focused by remember { mutableStateOf(false) }
+    val colors = androidx.tv.material3.MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
     fun change(n: Int) {
         val next = n.coerceIn(range)
         if (next != position) { position = next; onChange(next) }
     }
-    Column(Modifier.fillMaxWidth().padding(vertical=3.dp)) {
-        Text("$name · $position", color = androidx.tv.material3.MaterialTheme.colorScheme.onBackground)
+    // Observe the Slider's own focus target; don't add a second stop for the D-pad.
+    // Keep padding and border width stable so focusing a control never jumps the list.
+    Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)
+        .background(if (focused) colors.primary.copy(alpha = .10f) else Color.Transparent, shape)
+        .border(2.dp, if (focused) colors.primary else Color.Transparent, shape)
+        .padding(horizontal = 10.dp, vertical = 5.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(name, modifier = Modifier.weight(1f), color = if (focused) colors.primary else colors.onBackground,
+                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal)
+            Text(position.toString(), color = if (focused) colors.onPrimary else colors.onBackground,
+                modifier = Modifier.background(if (focused) colors.primary else Color.Transparent,
+                    RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
+        }
         Slider(value=position.toFloat(), onValueChange={ v ->
             change(range.first+((v-range.first)/step.coerceAtLeast(1)).roundToInt()*step.coerceAtLeast(1))
         }, valueRange=range.first.toFloat()..range.last.toFloat(),
@@ -569,7 +727,7 @@ internal fun NumberControl(name: String, value: Int, range: IntRange, step: Int 
                 activeTrackColor=androidx.tv.material3.MaterialTheme.colorScheme.primary,
                 inactiveTrackColor=androidx.tv.material3.MaterialTheme.colorScheme.onBackground.copy(alpha=0.25f)
             ),
-            modifier=Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
+            modifier=Modifier.fillMaxWidth().onFocusChanged { focused = it.hasFocus }.onPreviewKeyEvent { event ->
                 val e=event.nativeKeyEvent
                 if(e.keyCode==KeyEvent.KEYCODE_DPAD_LEFT || e.keyCode==KeyEvent.KEYCODE_DPAD_RIGHT){
                     if(e.action==KeyEvent.ACTION_DOWN) {
@@ -581,11 +739,17 @@ internal fun NumberControl(name: String, value: Int, range: IntRange, step: Int 
     }
 }
 @Composable
-private fun OrderedControls(order: List<String>, hidden: Set<String>, onOrder: (List<String>) -> Unit, onHidden: (Set<String>) -> Unit) {
+private fun OrderedControls(order: List<String>, hidden: Set<String>, onOrder: (List<String>) -> Unit,
+    onHidden: (Set<String>) -> Unit, label: (String) -> String = { it.replace('_', ' ') },
+    visibilityManagedSeparately: Set<String> = emptySet()) {
     order.forEachIndexed { i, id ->
         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(id.replace('_',' '), color = androidx.tv.material3.MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
-            Button(onClick = { onHidden(if (id in hidden) hidden - id else hidden + id) }) { Text(if (id in hidden) "○" else "✓") }
+            Text(label(id), color = androidx.tv.material3.MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
+            if (id !in visibilityManagedSeparately) {
+                Button(onClick = { onHidden(if (id in hidden) hidden - id else hidden + id) }) {
+                    Text(if (id in hidden) "○" else "✓")
+                }
+            }
             Button(onClick = { val list = order.toMutableList(); list.add(i - 1, list.removeAt(i)); onOrder(list) }, enabled = i > 0) { Text("↑") }
             Button(onClick = { val list = order.toMutableList(); list.add(i + 1, list.removeAt(i)); onOrder(list) }, enabled = i < order.lastIndex) { Text("↓") }
         }

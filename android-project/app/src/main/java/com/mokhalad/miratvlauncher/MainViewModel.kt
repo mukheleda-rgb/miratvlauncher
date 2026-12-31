@@ -19,9 +19,11 @@ import com.mokhalad.miratvlauncher.device.DeviceInfoSnapshot
 import com.mokhalad.miratvlauncher.device.StorageAnalyzer
 import com.mokhalad.miratvlauncher.device.StorageSummary
 import com.mokhalad.miratvlauncher.data.OnlineWallpaperRepository
+import com.mokhalad.miratvlauncher.data.ScreensaverWallpaperController
 import com.mokhalad.miratvlauncher.data.displayName
 import com.mokhalad.miratvlauncher.data.supportsAutomatic
 import com.mokhalad.miratvlauncher.settings.nextRotationIndex
+import com.mokhalad.miratvlauncher.settings.referencedWallpaperFiles
 import com.mokhalad.miratvlauncher.settings.OnlineWallpaper
 import com.mokhalad.miratvlauncher.settings.WallpaperMode
 import com.mokhalad.miratvlauncher.settings.WallpaperSource
@@ -58,6 +60,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val sportsCredential=java.io.File(application.noBackupFilesDir,"sportsdb_key")
     private val _sportsKey=MutableStateFlow(runCatching{sportsCredential.readText()}.getOrDefault(""))
     val sportsKey=_sportsKey.asStateFlow()
+    private val tmdbCredential = java.io.File(application.noBackupFilesDir, "tmdb_read_token")
+    private val _tmdbToken = MutableStateFlow(runCatching { tmdbCredential.readText().trim() }.getOrDefault(""))
+    val tmdbToken = _tmdbToken.asStateFlow()
+    fun setTmdbToken(value: String) {
+        val clean = value.trim()
+        if (clean.isNotEmpty() && !clean.matches(Regex("[A-Za-z0-9_.-]{16,1200}"))) return
+        runCatching {
+            if (clean.isEmpty()) tmdbCredential.delete() else tmdbCredential.writeText(clean)
+        }.onSuccess { _tmdbToken.value = clean }
+    }
+
     fun setSportsKey(key:String){
         val clean=key.trim()
         if(clean.isNotBlank()&&!clean.matches(Regex("[A-Za-z0-9_-]{1,100}")))return
@@ -130,6 +143,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _capabilities.value = caps
         _deviceInfo.value = deviceInfoProvider.capture()
         if (usageChanged) refreshAll()
+        else viewModelScope.launch {
+            val previous = _apps.value
+            val refreshed = appRepository.refreshRecentUsage(previous, caps.hasUsageStatsPermission)
+            if (_apps.value === previous) _apps.value = refreshed
+        }
     }
     fun customizeInput(id: String, label: String, hidden: Boolean) {
         viewModelScope.launch {
@@ -185,8 +203,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val updated = settingsRepository.settingsFlow.first()
                 withContext(Dispatchers.IO) {
-                    if(updated.onlineWallpaper?.fileName!=downloaded.fileName)onlineWallpapers.file(downloaded)?.delete()
-                    onlineWallpapers.cleanUnreferenced((updated.savedOnlineWallpapers + listOfNotNull(updated.onlineWallpaper)).map { it.fileName }.toSet())
+                    if(downloaded.fileName !in updated.referencedWallpaperFiles()) onlineWallpapers.file(downloaded)?.delete()
+                    onlineWallpapers.cleanUnreferenced(updated.referencedWallpaperFiles())
                 }
                 if(!automatic)_statusMessage.value=null
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -195,6 +213,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } finally { _wallpaperLoading.value = false }
         }
         return wallpaperJob
+    }
+
+    private val _screensaverWallpaperLoading = MutableStateFlow(false)
+    val screensaverWallpaperLoading = _screensaverWallpaperLoading.asStateFlow()
+    private var screensaverWallpaperJob: Job? = null
+
+    fun selectScreensaverSource(source: WallpaperSource?) {
+        if (screensaverWallpaperJob?.isActive == true) return
+        screensaverWallpaperJob = viewModelScope.launch {
+            settingsRepository.update { it.copy(screensaverWallpaperSource = source) }
+            if (source?.supportsAutomatic() == true) loadScreensaverWallpaper(force = false)
+        }
+    }
+
+    fun nextScreensaverWallpaper() {
+        if (screensaverWallpaperJob?.isActive == true) return
+        screensaverWallpaperJob = viewModelScope.launch { loadScreensaverWallpaper(force = true) }
+    }
+
+    private suspend fun loadScreensaverWallpaper(force: Boolean) {
+        _screensaverWallpaperLoading.value = true
+        try {
+            val ok = ScreensaverWallpaperController.refresh(getApplication<Application>(), settingsRepository, force)
+            _statusMessage.value = if (ok) null else if (settings.value.languageCode == "ar")
+                "تعذر جلب صورة شاشة التوقف؛ أعد المحاولة لاحقاً."
+            else "Could not load a screensaver image. Retry later."
+        } finally { _screensaverWallpaperLoading.value = false }
+    }
+
+    fun importScreensaverGooglePhotos(uris: List<android.net.Uri>) {
+        if (uris.isEmpty() || screensaverWallpaperJob?.isActive == true) return
+        screensaverWallpaperJob = viewModelScope.launch {
+            _screensaverWallpaperLoading.value = true
+            try {
+                val count = ScreensaverWallpaperController.importGoogle(
+                    getApplication<Application>(), settingsRepository, uris)
+                val ar = settings.value.languageCode == "ar"
+                _statusMessage.value = if (count > 0) {
+                    if (ar) "تم حفظ $count صور لشاشة التوقف فقط." else "Saved $count photos for screensaver only."
+                } else {
+                    if (ar) "تعذر استيراد الصور." else "Could not import photos."
+                }
+            } finally { _screensaverWallpaperLoading.value = false }
+        }
     }
 
     fun importProviderImage(uri: android.net.Uri, source: WallpaperSource) {
@@ -224,7 +286,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 val updated=settingsRepository.settingsFlow.first()
-                withContext(Dispatchers.IO){onlineWallpapers.cleanUnreferenced((updated.savedOnlineWallpapers+listOfNotNull(updated.onlineWallpaper)).map{it.fileName}.toSet())}
+                withContext(Dispatchers.IO){onlineWallpapers.cleanUnreferenced(updated.referencedWallpaperFiles())}
                 val ar = updated.languageCode == "ar"
                 _statusMessage.value = if (imported.size == 1) {
                     if (ar) "تم استيراد الصورة من ${source.displayName()}." else "Imported 1 photo from ${source.displayName()}."
