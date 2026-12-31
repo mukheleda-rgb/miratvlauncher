@@ -129,26 +129,61 @@ fun HomeWidgets(settings: MiraSettings, palette: MiraPalette, ar: Boolean, info:
     if (result.loading && result.value == null) Text(if (ar) "جاري التحميل…" else "Loading…", color = palette.textSecondary, fontSize = 12.sp)
     if (result.error) Text(if (ar) "تعذر تحديث البيانات" else "Couldn't update data", color = palette.textSecondary, fontSize = 12.sp)
 }
-@Composable private fun MatchesWidget(settings: MiraSettings, today: LocalDate, ar: Boolean, palette: MiraPalette,sportsKey:String, compact:Boolean=false) {
+@Composable private fun MatchesWidget(
+    settings: MiraSettings, today: LocalDate, ar: Boolean, palette: MiraPalette,
+    sportsKey: String, compact: Boolean = false
+) {
     if (settings.favoriteTeams.isEmpty()) {
-        Text(if (ar) "اختر فريقاً أو أكثر من إعدادات الودجت" else "Choose one or more favorite teams", color = palette.textSecondary, fontSize = 12.sp)
+        Text(if (ar) "اختر فريقاً أو أكثر من إعدادات الودجت" else "Choose one or more favorite teams",
+            color = palette.textSecondary, fontSize = 12.sp)
         return
     }
-    val result = rememberFeed(Triple(settings.favoriteTeams,today,sportsKey), 30 * 60_000L) { DashboardFeeds.matches(settings.favoriteTeams, today,sportsKey) }
-    Text(settings.favoriteTeams.joinToString(" · ") { it.name }, color = palette.primary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    FeedNotice(result, ar, palette)
-    result.value?.let { fixtures ->
-        if (fixtures.isEmpty()) Text(if (ar) "لا توجد مباريات مؤكدة خلال 7 أيام" else "No confirmed matches in the next 7 days", color = palette.textSecondary, fontSize = 12.sp)
-        fixtures.take(if(compact) 1 else 5).forEach { f ->
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                if(settings.showTeamBadges) TeamBadge(f.homeBadge)
-                Text("${f.home} – ${f.away}", color = palette.textPrimary, fontSize = 13.sp, maxLines = 2,modifier=Modifier.weight(1f))
-                if(settings.showTeamBadges) TeamBadge(f.awayBadge)
-            }
-            Text("${f.displayTime(today)} · ${f.score.ifBlank { f.league }}", color = palette.primary, fontSize = 12.sp)
-        }
+    val result = rememberFeed(Triple(settings.favoriteTeams, today, sportsKey), 30 * 60_000L) {
+        DashboardFeeds.matches(settings.favoriteTeams, today, sportsKey)
     }
-    Text(if (ar) "OpenFootball + TheSportsDB · تختلف التغطية حسب الدوري" else "OpenFootball + TheSportsDB · coverage varies by league", color = palette.textSecondary, fontSize = 10.sp)
+    FeedNotice(result, ar, palette)
+    val fixtures = result.value.orEmpty()
+    val index = rotatingMatchIndex(fixtures)
+    val fixture = fixtures.getOrNull(index)
+    if (fixture != null) {
+        Column(
+            Modifier.fillMaxWidth().testTag("matches-rotating-card"),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (settings.showTeamBadges) MatchTeamBadge(fixture.homeBadge, fixture.home, palette.primary,
+                    if (compact) 22.dp else 30.dp)
+                Text("${fixture.home} – ${fixture.away}", color = palette.textPrimary,
+                    fontSize = if (compact) 12.sp else 15.sp, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).testTag("matches-current-fixture"))
+                if (settings.showTeamBadges) MatchTeamBadge(fixture.awayBadge, fixture.away, palette.primary,
+                    if (compact) 22.dp else 30.dp)
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("${fixture.displayTime(today)} · ${fixture.score.ifBlank { fixture.league }}",
+                    color = palette.primary, fontSize = if (compact) 10.sp else 12.sp,
+                    maxLines = if (compact) 2 else 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f))
+                Text("${index + 1}/${fixtures.size}", color = palette.textSecondary,
+                    fontSize = 10.sp, maxLines = 1, modifier = Modifier.testTag("matches-page"))
+            }
+            if (fixtures.size > 1) LinearProgressIndicator(
+                progress = { (index + 1).toFloat() / fixtures.size },
+                color = palette.primary, trackColor = palette.surfaceElevated,
+                modifier = Modifier.fillMaxWidth().height(2.dp)
+            )
+        }
+    } else if (result.value != null) {
+        Text(if (ar) "لا توجد مباريات مؤكدة خلال 7 أيام" else "No confirmed matches in the next 7 days",
+            color = palette.textSecondary, fontSize = 12.sp)
+    }
+    if (!compact) Text(
+        if (ar) "OpenFootball + TheSportsDB · تختلف التغطية حسب الدوري"
+        else "OpenFootball + TheSportsDB · coverage varies by league",
+        color = palette.textSecondary, fontSize = 10.sp
+    )
 }
 @Composable private fun PrayerWidget(settings: MiraSettings, today: LocalDate, ar: Boolean, palette: MiraPalette) {
     val result = rememberFeed(listOf(settings.widgetCity,settings.widgetCountry,settings.prayerMethod,settings.prayerSchool,today), 60 * 60_000L) {

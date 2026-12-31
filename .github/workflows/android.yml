@@ -90,18 +90,18 @@ jobs:
       - name: Probe external content sources (informational)
         continue-on-error: true
         run: python3 ci/probe-feeds.py
-      - name: Select exact upgrade baseline for 1.8.2
+      - name: Select exact upgrade baseline for 1.8.3
         id: upgrade-baseline
         run: |
-          if grep -q 'versionCode = 29$' app/build.gradle.kts; then
+          if grep -q 'versionCode = 30$' app/build.gradle.kts; then
             echo "required=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Download delivered 1.8.1 APK for upgrade test
+      - name: Download delivered 1.8.2 APK for upgrade test
         if: steps.upgrade-baseline.outputs.required == 'true'
         uses: actions/download-artifact@v4
         with:
           name: MIRA-TV-Launcher
-          run-id: 52491867785
+          run-id: 52497919462
           github-token: ${{ github.token }}
           path: previous-apk
       - name: Enable KVM for Android emulator

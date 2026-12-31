@@ -528,7 +528,8 @@ fun MiraScreensaver(
                     }
                 }
             }
-                        val visibleMatches = if (settings.screensaverShowMatches) fixtures.take(2) else emptyList()
+                        val matchIndex = rotatingMatchIndex(if (settings.screensaverShowMatches) fixtures else emptyList())
+                        val visibleMatches = if (settings.screensaverShowMatches) listOfNotNull(fixtures.getOrNull(matchIndex)) else emptyList()
                         if (settings.screensaverShowMatches) {
                             CompositionLocalProvider(
                                 LocalLayoutDirection provides if (isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -560,12 +561,8 @@ fun MiraScreensaver(
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Icon(Icons.Default.SportsSoccer, null, tint = accent, modifier = Modifier.size(16.dp))
-                                            if (settings.showTeamBadges && fixture.homeBadge.startsWith("https://")) {
-                                                AsyncImage(
-                                                    model = fixture.homeBadge,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
+                                            if (settings.showTeamBadges) {
+                                                MatchTeamBadge(fixture.homeBadge, fixture.home, accent, 20.dp)
                                             }
                                             Text(
                                                 text = "${fixture.home} – ${fixture.away}",
@@ -576,12 +573,8 @@ fun MiraScreensaver(
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f, fill = false)
                                             )
-                                            if (settings.showTeamBadges && fixture.awayBadge.startsWith("https://")) {
-                                                AsyncImage(
-                                                    model = fixture.awayBadge,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
+                                            if (settings.showTeamBadges) {
+                                                MatchTeamBadge(fixture.awayBadge, fixture.away, accent, 20.dp)
                                             }
                                             Text(
                                                 text = fixture.score.ifBlank { fixture.displayTime(today) },
@@ -590,6 +583,8 @@ fun MiraScreensaver(
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1
                                             )
+                                            Text("${matchIndex + 1}/${fixtures.size}", color = subtleText,
+                                                fontSize = 10.sp, maxLines = 1)
                                             if (fixture.league.isNotBlank() && screenWidth > 720.dp) {
                                                 Text(
                                                     text = fixture.league,

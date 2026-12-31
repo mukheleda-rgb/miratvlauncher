@@ -489,9 +489,31 @@ internal fun sportsFixtures(
     }.distinctBy { it.id }
 }
 
+private fun String.validSportsBadge(): String = takeIf { it.startsWith("https://") }.orEmpty()
+
 internal fun mergeSportsFixtures(fixtures: List<Fixture>): List<Fixture> =
-    fixtures.distinctBy { "${it.date}|${teamKey(it.home)}|${teamKey(it.away)}" }
-        .sortedWith(compareBy<Fixture> { it.date ?: LocalDate.MAX }.thenBy { it.time })
+    fixtures.groupBy { "${it.date}|${teamKey(it.home)}|${teamKey(it.away)}" }.values.map { group ->
+        val first = group.first()
+        first.copy(
+            homeBadge = group.firstNotNullOfOrNull { it.homeBadge.validSportsBadge().takeIf { badge -> badge.isNotBlank() } }.orEmpty(),
+            awayBadge = group.firstNotNullOfOrNull { it.awayBadge.validSportsBadge().takeIf { badge -> badge.isNotBlank() } }.orEmpty()
+        )
+    }.sortedWith(compareBy<Fixture> { it.date ?: LocalDate.MAX }.thenBy { it.time })
+
+internal fun withFavoriteBadges(fixtures: List<Fixture>, teams: List<FavoriteTeam>): List<Fixture> {
+    fun fallback(name: String): String {
+        val key = teamKey(name)
+        if (key.isBlank()) return ""
+        return teams.filter { teamKey(it.name) == key }.map { it.badge.validSportsBadge() }
+            .filter { it.isNotBlank() }.distinct().singleOrNull().orEmpty()
+    }
+    return fixtures.map { fixture ->
+        fixture.copy(
+            homeBadge = fixture.homeBadge.validSportsBadge().ifBlank { fallback(fixture.home) },
+            awayBadge = fixture.awayBadge.validSportsBadge().ifBlank { fallback(fixture.away) }
+        )
+    }
+}
 data class WeatherSnapshot(val temperature: String, val descriptionCode: Int, val city: String)
 
 object DashboardFeeds {
@@ -551,6 +573,34 @@ object DashboardFeeds {
         for(row in remoteRows.orEmpty()+matches){if(result.none{sameFavoriteTeam(it,row)})result+=row}
         result.sortedBy{it.name}.take(150)
     }
+    private val favoriteBadgeCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
+    private val favoriteBadgeGate = Semaphore(4)
+
+    private suspend fun resolveFavoriteBadge(selected: FavoriteTeam, apiKey: String): String =
+        withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            favoriteBadgeCache[selected.id]?.let { (checked, badge) ->
+                if (now - checked < (if (badge.isBlank()) 30 * 60_000L else 6 * 60 * 60_000L)) {
+                    return@withContext badge
+                }
+            }
+            val badge = favoriteBadgeGate.withPermit {
+                val numeric = selected.id.matches(Regex("[0-9]+"))
+                val endpoint = if (numeric) "lookupteam.php?id=${selected.id}"
+                    else "searchteams.php?t=${PublicHttp.enc(selected.name)}"
+                attempt {
+                    PublicHttp.json("${sports(apiKey)}/$endpoint").optJSONArray("teams").objects()
+                        .filter { it.clean("strSport").equals("Soccer", true) }
+                        .map { team(it) }
+                        .filter { sameFavoriteTeam(selected, it) }
+                        .map { it.badge.validSportsBadge() }.filter { it.isNotBlank() }
+                        .distinct().singleOrNull().orEmpty()
+                }.orEmpty()
+            }
+            favoriteBadgeCache[selected.id] = now to badge
+            badge
+        }
+
     suspend fun matches(teams: List<FavoriteTeam>, today: LocalDate, apiKey: String = ""): List<Fixture> = coroutineScope {
         if (teams.isEmpty()) return@coroutineScope emptyList()
         val through = today.plusDays(7)
@@ -582,7 +632,19 @@ object DashboardFeeds {
         val open = alternate.awaitAll()
         val sportsRows = remote.await()
         if (sportsRows == null && open.all { it == null }) error("Fixtures unavailable")
-        mergeSportsFixtures(sportsRows.orEmpty() + open.filterNotNull().flatten())
+        val fixtures = withFavoriteBadges(
+            mergeSportsFixtures(sportsRows.orEmpty() + open.filterNotNull().flatten()), teams
+        )
+        val missing = fixtures.flatMap { fixture ->
+            listOfNotNull(fixture.home.takeIf { fixture.homeBadge.isBlank() },
+                fixture.away.takeIf { fixture.awayBadge.isBlank() })
+        }.map(::teamKey).filter { it.isNotBlank() }.toSet()
+        val enriched = teams.map { selected -> async {
+            if (selected.badge.validSportsBadge().isBlank() && teamKey(selected.name) in missing) {
+                selected.copy(badge = resolveFavoriteBadge(selected, apiKey))
+            } else selected
+        } }.awaitAll()
+        withFavoriteBadges(fixtures, enriched)
     }
     suspend fun prayer(city: String, country: String, method: Int, school: Int, today: LocalDate): PrayerSchedule = withContext(Dispatchers.IO) {
         fun fetch(day:LocalDate):Pair<List<PrayerTime>,ZoneId> {
