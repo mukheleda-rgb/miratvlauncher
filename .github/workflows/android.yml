@@ -64,7 +64,7 @@ jobs:
             echo "::warning::Cached key differs from 1.2.2 certificate; users of that build must migrate settings if Android refuses direct update."
           fi
       - name: Unit tests and APK builds
-        run: gradle testDebugUnitTest assembleDebug assembleRelease assembleCompat --stacktrace
+        run: gradle -Dorg.gradle.jvmargs='-Xmx4096m -Dfile.encoding=UTF-8' --max-workers=2 testDebugUnitTest assembleDebug assembleRelease assembleCompat --stacktrace
       - name: Copy installable APKs
         run: |
           cp app/build/outputs/apk/release/app-release.apk ../MIRA-TV-Launcher.apk
